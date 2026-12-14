@@ -1,8 +1,12 @@
 // app/admin/dashboard/page.tsx
-// ✅ แก้ไขล่าสุด: 16 พฤศจิกายน 2569
-// ✅ การแก้ไข:
-//    1. ✅ แก้ href จาก /admin/care-pathway → /admin/care-pathway-dashboard
-//    2. ✅ แก้ทั้งใน menuItems และ Quick Actions
+// ✅ แก้ไขล่าสุด: 14 ธันวาคม 2569
+// ✅ การแก้ไข (เปลี่ยนชื่อการ์ดตามเอกสารขอเปลี่ยน):
+//    1. "จัดการผู้ป่วย"                 → "ทะเบียนผู้รับบริการ"
+//    2. "ภาพรวม Care Pathway"          → "ภาพรวมการดูแลผู้รับบริการ (Care pathway)"
+//       + คำอธิบาย → "ดูสถานะการดูแลและติดตามบนเส้นทางสุขภาพ"
+//    3. "ระเบียนคนไข้ (PDF)"            → "บันทึกประวัติ/เวชระเบียนผู้รับบริการ"
+//    4. ปุ่ม Quick Actions Care Pathway → เปลี่ยนชื่อให้สอดคล้อง
+//    5. href / icon / color / logic คงเดิมทั้งหมด
 'use client';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -108,10 +112,10 @@ export default function AdminDashboard() {
     router.push('/admin/login');
   };
 
-  // ✅ เมนูจัดการระบบ - แก้ href เป็น /admin/care-pathway-dashboard
+  // ✅ เมนูจัดการระบบ — เปลี่ยนชื่อการ์ดตามเอกสาร
   const menuItems: MenuItem[] = [
     {
-      title: 'จัดการผู้ป่วย',
+      title: 'ทะเบียนผู้รับบริการ', // ✅ เดิม: 'จัดการผู้ป่วย'
       description: 'เพิ่ม/แก้ไข/ดูข้อมูลผู้ป่วย',
       icon: <Users className="w-6 h-6" />,
       color: 'from-blue-500 to-cyan-500',
@@ -119,15 +123,15 @@ export default function AdminDashboard() {
       allowedRoles: ['admin', 'doctor', 'helper', 'osm'],
     },
     {
-      title: 'ภาพรวม Care Pathway',
-      description: 'ดูสถานะเส้นทางสุขภาพผู้ป่วยทั้งระบบ',
+      title: 'ภาพรวมการดูแลผู้รับบริการ (Care pathway)', // ✅ เดิม: 'ภาพรวม Care Pathway'
+      description: 'ดูสถานะการดูแลและติดตามบนเส้นทางสุขภาพ', // ✅ เดิม: 'ดูสถานะเส้นทางสุขภาพผู้ป่วยทั้งระบบ'
       icon: <Route className="w-6 h-6" />,
       color: 'from-indigo-500 to-purple-500',
-      href: '/admin/care-pathway-dashboard', // ✅ แก้ไขตรงนี้
+      href: '/admin/care-pathway-dashboard',
       allowedRoles: ['admin', 'doctor', 'helper', 'osm'],
     },
     {
-      title: 'ระเบียนคนไข้ (PDF)',
+      title: 'บันทึกประวัติ/เวชระเบียนผู้รับบริการ', // ✅ เดิม: 'ระเบียนคนไข้ (PDF)'
       description: 'ดึงระเบียนคนไข้แบบ PDF ทั้งโรงพยาบาลหรือเฉพาะราย',
       icon: <FileSpreadsheet className="w-6 h-6" />,
       color: 'from-indigo-500 to-purple-500',
@@ -217,8 +221,8 @@ export default function AdminDashboard() {
                     <p className="font-semibold text-gray-800">{user?.full_name_th || 'ผู้ดูแลระบบ'}</p>
                     <p className="text-xs text-gray-500">
                       {user?.role === 'admin' ? '👑 ผู้ดูแลระบบ' :
-                       user?.role === 'doctor' ? '👨‍⚕️ แพทย์' :
-                       user?.role === 'osm' ? '🏘️ อสม.' : '👩‍💼 เจ้าหน้าที่'}
+                        user?.role === 'doctor' ? '👨‍⚕️ แพทย์' :
+                          user?.role === 'osm' ? '🏘️ อสม.' : '👩‍💼 เจ้าหน้าที่'}
                     </p>
                   </div>
                 </div>
@@ -359,13 +363,13 @@ export default function AdminDashboard() {
               <Target className="w-4 h-4" />
               จัดการเป้าหมาย
             </button>
-            {/* ✅ ปุ่มลัดใหม่: ภาพรวม Care Pathway → ชี้ไปที่ /admin/care-pathway-dashboard */}
+            {/* ✅ ปุ่มลัด Care Pathway — เปลี่ยนชื่อให้สอดคล้องกับการ์ด */}
             <button
               onClick={() => router.push('/admin/care-pathway-dashboard')}
               className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-indigo-500 to-purple-500 text-white rounded-lg hover:from-indigo-600 hover:to-purple-600 transition-all shadow-sm"
             >
               <Route className="w-4 h-4" />
-              ภาพรวม Care Pathway
+              ภาพรวมการดูแลผู้รับบริการ
             </button>
           </div>
         </div>
