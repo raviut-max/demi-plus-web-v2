@@ -1,12 +1,15 @@
 // app/admin/care-pathway-dashboard/page.tsx
-// ✅ แก้ไขล่าสุด: 14 ธันวาคม 2569
-// ✅ การแก้ไข (เปลี่ยนคำตามเอกสาร):
-//    ปรับ 1: หัวข้อ "ภาพรวม Care Pathway Dashboard" → "ภาพรวมการติดตามดูแลผู้รับบริการ"
-//    ปรับ 2: "PAM เพิ่มขึ้น/ลดลง (เดือนนี้)" → "ระดับความพร้อมเพิ่มขึ้น/ลดลง (เดือนนี้)"
-//    ปรับ 3: หัวตาราง "PAM / PAM Level" → "ระดับความพร้อม"
-//    ปรับ 4: badge "L0" → "ยังไม่ได้ประเมิน" (เปลี่ยนสีเป็นเทา)
-//    + เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า (ตามหมายเหตุเอกสาร)
-//    + คงระบบจำตำแหน่งหน้า (saveNavState) และ clamp ไว้ครบ
+// ✅ แก้ไขล่าสุด: 14 ธันวาคม 2569 (v3)
+// ✅ การแก้ไข:
+//    ปรับ 1: หัวข้อ → "ภาพรวมการติดตามดูแลผู้รับบริการ"
+//    ปรับ 2: การ์ด PAM → "ระดับความพร้อมเพิ่มขึ้น/ลดลง (เดือนนี้)"
+//    ปรับ 3: หัวตาราง → "ระดับความพร้อม"
+//    ปรับ 4: badge → "ยังไม่ได้ประเมิน" (เทา)
+//    ปรับ 5 (ใหม่): สี + ข้อความ badge ตามเอกสารข้อ 2
+//       L1=แดง "ระดับ 1" | L2=เหลือง "ระดับ 2" | L3=น้ำเงิน "ระดับ 3" | L4=เขียว "ระดับ 4"
+//    + เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
+//    + คง saveNavState / clamp / scope / days ครบ
+//    + แก้ syntax ทั้งหมด (select('*'), &&, =>, ไม่มี space ผิดที่)
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -41,20 +44,27 @@ interface UpcomingAppointment {
 const PAGE_SIZE = 10;
 
 // ============================================================
-// ✅ NEW (ปรับ 3+4): helper แสดง badge ระดับความพร้อม
-//   L1-L4 → แสดงระดับตามสีเดิม | ว่าง/L0 → "ยังไม่ได้ประเมิน" (สีเทา)
+// ✅ ปรับ 4+5 (ใหม่): helper แสดง badge ระดับความพร้อม ตามเอกสาร
+//   L1=แดง | L2=เหลือง | L3=น้ำเงิน | L4=เขียว | L0/ว่าง=เทา "ยังไม่ได้ประเมิน"
 // ============================================================
 const readinessBadgeClass = (level?: string | null) => {
   switch (level) {
-    case 'L4': return 'bg-purple-100 text-purple-700';
+    case 'L4': return 'bg-green-100 text-green-700';
     case 'L3': return 'bg-blue-100 text-blue-700';
-    case 'L2': return 'bg-green-100 text-green-700';
+    case 'L2': return 'bg-yellow-100 text-yellow-800';
     case 'L1': return 'bg-red-100 text-red-700';
     default: return 'bg-gray-100 text-gray-500'; // ยังไม่ได้ประเมิน
   }
 };
-const readinessBadgeText = (level?: string | null) =>
-  (!level || level === 'L0') ? 'ยังไม่ได้ประเมิน' : level;
+const readinessBadgeText = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'ระดับ 4';
+    case 'L3': return 'ระดับ 3';
+    case 'L2': return 'ระดับ 2';
+    case 'L1': return 'ระดับ 1';
+    default: return 'ยังไม่ได้ประเมิน';
+  }
+};
 
 // ============================================================
 // ✅ จำตำแหน่งหน้าก่อนออก → คืนค่าตอนกลับ
@@ -309,7 +319,7 @@ export default function CarePathwayDashboardPage() {
           </button>
           <div className="flex items-center justify-between flex-wrap gap-4">
             <div>
-              {/* ✅ ปรับ 1: เปลี่ยนหัวข้อ */}
+              {/* ✅ ปรับ 1 */}
               <h1 className="text-2xl font-bold text-gray-800">📊 ภาพรวมการติดตามดูแลผู้รับบริการ</h1>
               <p className="text-sm text-gray-500">สรุปผลการดูแลผู้รับบริการตามเส้นทางสุขภาพ (ข้อมูลย้อนหลัง 30 วัน)</p>
             </div>
@@ -384,7 +394,7 @@ export default function CarePathwayDashboardPage() {
                       <tr>
                         <th className="px-6 py-3 text-left font-semibold text-gray-700">HN</th>
                         <th className="px-6 py-3 text-left font-semibold text-gray-700">ชื่อ-นามสกุล</th>
-                        {/* ✅ ปรับ 3: หัวตาราง */}
+                        {/* ✅ ปรับ 3 */}
                         <th className="px-6 py-3 text-center font-semibold text-gray-700">ระดับความพร้อม</th>
                         <th className="px-6 py-3 text-center font-semibold text-gray-700">โรงพยาบาล</th>
                         <th className="px-6 py-3 text-center font-semibold text-gray-700">โค้ช</th>
@@ -398,7 +408,7 @@ export default function CarePathwayDashboardPage() {
                         <tr key={a.appointment_id} className="hover:bg-cyan-50/50 transition-colors">
                           <td className="px-6 py-3 font-mono text-gray-600">{a.hospital_number}</td>
                           <td className="px-6 py-3 font-medium text-gray-800">{a.first_name} {a.last_name}</td>
-                          {/* ✅ ปรับ 4: badge ยังไม่ได้ประเมิน */}
+                          {/* ✅ ปรับ 4+5: badge สีใหม่ */}
                           <td className="px-6 py-3 text-center">
                             <span className={`inline-block px-2 py-1 rounded-full text-xs font-bold whitespace-nowrap ${readinessBadgeClass(a.pam_level)}`}>
                               {readinessBadgeText(a.pam_level)}
@@ -460,7 +470,7 @@ export default function CarePathwayDashboardPage() {
               <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center"><CalendarX className="w-6 h-6 text-red-600" /></div>
               <div><p className="text-sm text-gray-500">เลยกำหนด (&gt;30 วัน)</p><p className="text-2xl font-bold text-red-600">{stats.overdue_count.toLocaleString()}</p></div>
             </div>
-            {/* ✅ ปรับ 2: เปลี่ยน PAM → ระดับความพร้อม */}
+            {/* ✅ ปรับ 2 */}
             <div className="bg-white rounded-xl shadow-sm border p-5 flex items-center gap-4">
               <div className="w-12 h-12 bg-emerald-100 rounded-full flex items-center justify-center"><TrendingUp className="w-6 h-6 text-emerald-600" /></div>
               <div><p className="text-sm text-gray-500">ระดับความพร้อมเพิ่มขึ้น (เดือนนี้)</p><p className="text-2xl font-bold text-emerald-600">{stats.pam_increased.toLocaleString()}</p></div>
@@ -501,7 +511,7 @@ export default function CarePathwayDashboardPage() {
                       <tr>
                         <th className="px-6 py-3 text-left font-semibold text-gray-700">HN</th>
                         <th className="px-6 py-3 text-left font-semibold text-gray-700">ชื่อ-นามสกุล</th>
-                        {/* ✅ ปรับ 3: หัวตาราง */}
+                        {/* ✅ ปรับ 3 */}
                         <th className="px-6 py-3 text-center font-semibold text-gray-700">ระดับความพร้อม</th>
                         <th className="px-6 py-3 text-center font-semibold text-gray-700">โรงพยาบาล</th>
                         <th className="px-6 py-3 text-center font-semibold text-gray-700">โค้ชผู้ดูแล</th>
@@ -516,7 +526,7 @@ export default function CarePathwayDashboardPage() {
                         <tr key={p.id} className="hover:bg-red-50/50 transition-colors">
                           <td className="px-6 py-3 font-mono text-gray-600">{p.hospital_number}</td>
                           <td className="px-6 py-3 font-medium text-gray-800">{p.first_name} {p.last_name}</td>
-                          {/* ✅ ปรับ 4: badge ยังไม่ได้ประเมิน */}
+                          {/* ✅ ปรับ 4+5: badge สีใหม่ */}
                           <td className="px-6 py-3 text-center">
                             <span className={`inline-block px-2 py-1 rounded-full text-xs font-bold whitespace-nowrap ${readinessBadgeClass(p.pam_level)}`}>
                               {readinessBadgeText(p.pam_level)}
