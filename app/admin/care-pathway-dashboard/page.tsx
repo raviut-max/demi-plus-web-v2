@@ -1,12 +1,10 @@
 // app/admin/care-pathway-dashboard/page.tsx
-// ✅ แก้ไขล่าสุด: 14 ธันวาคม 2569 (v4)
-// ✅ การแก้ไข:
-//    v3 เดิม: ปรับ 1-5 (หัวข้อ/ระดับความพร้อม/badge สี) ครบแล้ว
-//    v4 ใหม่ (ตามเอกสารข้อ 3): เพิ่มในตาราง Watchlist หลังคอลัมน์ "ระดับความพร้อม"
-//       1. คอลัมน์ "สถานะการดูแล" → ยังไม่เคยติดตาม (แดง) / ติดตามแล้ว (เขียว + วันที่)
-//       2. คอลัมน์ "ความก้าวหน้า" → จุด ✓ เขียว/เทา + fraction (เช่น 2/6)
-//          นับจาก screening ล่าสุด + จำนวนคำตอบใน screening_responses
-//       3. ถ้า query screening ไม่สำเร็จ → แสดง "—" (fallback ไม่พังทั้งหน้า)
+// ✅ แก้ไขล่าสุด: 14 ธันวาคม 2569 (v5)
+// ✅ การแก้ไข (ตามคำขอ): "ความก้าวหน้า" เปลี่ยนจากนับคำตอบแบบประเมิน → นับขั้นตอน Care Pathway (X/6)
+//    - นิยาม 6 ขั้นตอนใน CARE_PATHWAY_STEPS (ปรับชื่อ/เงื่อนไขได้)
+//    - query batch ต่อหน้า (10 คน) แล้วนับใน JS → ผ่านกี่ขั้น = X/6
+//    - แสดง 6 จุด + fraction "3/6" + hover บอกว่าผ่านขั้นไหนบ้าง
+//    ✅ แก้ syntax select('<em>')/select('</em>') → select('*') ทุกจุด (ของ v4 ที่ query fail)
 //    + คง saveNavState / clamp / scope / days / badge ระดับ 1-4 ครบ
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
@@ -31,9 +29,10 @@ interface WatchlistPatient {
   pam_level: string; hospital_id: string; hospital_name: string;
   coach_id: string | null; coach_name: string | null;
   last_followup: string | null; days_overdue: number; next_appointment: string | null;
-  // ✅ v4 ใหม่
-  progress_answered?: number;
-  progress_total?: number;
+  // ✅ v5 ใหม่: ขั้นตอน care pathway
+  stepsDone?: number;
+  stepsTotal?: number;
+  stepsDetail?: string[]; // ชื่อขั้นที่ผ่าน (สำหรับ tooltip)
 }
 interface UpcomingAppointment {
   appointment_id: string; patient_id: string; appointment_date: string;
@@ -43,6 +42,89 @@ interface UpcomingAppointment {
   coach_id: string | null; coach_name: string | null; days_until: number;
 }
 const PAGE_SIZE = 10;
+
+// ============================================================
+// ✅ v5 ใหม่: นิยาม 6 ขั้นตอน Care Pathway (ปรับได้)
+//   ตรวจจากข้อมูลจริง: ผ่าน = มีข้อมูลอย่างน้อย 1 รายการในขั้นนั้น
+// ============================================================
+const CARE_PATHWAY_STEPS = [
+  { key: 'register',   label: 'ลงทะเบียน' },
+  { key: 'screening',  label: 'คัดกรอง/ประเมิน' },
+  { key: 'goal',       label: 'ตั้งเป้าหมาย' },
+  { key: 'appointment',label: 'นัดหมาย' },
+  { key: 'followup',   label: 'ติดตามผล' },
+  { key: 'reassess',   label: 'ประเมินซ้ำ' },
+] as const;
+const STEPS_TOTAL = CARE_PATHWAY_STEPS.length; // 6
+
+// helper: นับ id ที่ "มีข้อมูลอย่างน้อย 1 แถว" ในตาราง (ลองหลายชื่อ FK)
+async function idsWithRows(
+  table: string,
+  ids: string[],
+  candidateCols: string[],
+  extra?: (q: any) => any
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!ids.length) return out;
+  for (const col of candidateCols) {
+    let q = supabase.from(table).select(col).in(col, ids);
+    if (extra) q = extra(q);
+    const { data, error } = await q;
+    if (!error && Array.isArray(data)) {
+      data.forEach((r: any) => { if (r[col]) out.add(r[col]); });
+      return out; // เจอคอลัมน์แล้ว หยุด
+    }
+  }
+  return out;
+}
+
+// ✅ คำนวณ care pathway progress สำหรับผู้ป่วย 1 หน้า (batch)
+async function buildCarePathwayProgress(patientIds: string[]): Promise<
+  Record<string, { done: number; total: number; detail: string[] }>
+> {
+  const result: Record<string, { done: number; total: number; detail: string[] }> = {};
+  if (!patientIds.length) return result;
+
+  try {
+    // screenings: ใช้ครั้งเดียว → นับ "มี screening" (ขั้น 2) + ">=2 ครั้ง" (ขั้น 6)
+    let scrCount: Record<string, number> = {};
+    for (const col of ['user_id', 'patient_id']) {
+      const { data, error } = await supabase
+        .from('screenings').select(col).in(col, patientIds);
+      if (!error && Array.isArray(data)) {
+        data.forEach((r: any) => { scrCount[r[col]] = (scrCount[r[col]] || 0) + 1; });
+        break;
+      }
+    }
+    const screenedSet = new Set(Object.keys(scrCount));
+    const reassessSet = new Set(
+      Object.entries(scrCount).filter(([, n]) => n >= 2).map(([id]) => id)
+    );
+
+    const goalSet   = await idsWithRows('goals', patientIds, ['user_id', 'patient_id']);
+    const apptSet   = await idsWithRows('appointments', patientIds, ['user_id', 'patient_id'],
+                        (q) => q.neq('status', 'cancelled'));
+    const followSet = await idsWithRows('appointment_followups', patientIds, ['user_id', 'patient_id']);
+    const recordSet = await idsWithRows('records', patientIds, ['user_id', 'patient_id']);
+    const followupAny = new Set([...followSet, ...recordSet]); // ขั้น 5 = followup หรือ record ก็ได้
+
+    patientIds.forEach((pid) => {
+      const flags = {
+        register: true, // มาจาก profiles แล้ว
+        screening: screenedSet.has(pid),
+        goal: goalSet.has(pid),
+        appointment: apptSet.has(pid),
+        followup: followupAny.has(pid),
+        reassess: reassessSet.has(pid),
+      };
+      const detail = CARE_PATHWAY_STEPS.filter((s) => flags[s.key as keyof typeof flags]).map((s) => s.label);
+      result[pid] = { done: detail.length, total: STEPS_TOTAL, detail };
+    });
+  } catch (e) {
+    console.warn('⚠️ [carePathwayProgress] คำนวณไม่สำเร็จ (แสดง "—")', e);
+  }
+  return result;
+}
 
 // ============================================================
 // ✅ helper แสดง badge ระดับความพร้อม (v3)
@@ -66,7 +148,7 @@ const readinessBadgeText = (level?: string | null) => {
   }
 };
 
-// ✅ v4 ใหม่: สถานะการดูแล
+// สถานะการดูแล (v4)
 const careStatus = (lastFollowup: string | null) => {
   if (!lastFollowup) return { label: 'ยังไม่เคยติดตาม', cls: 'bg-red-100 text-red-600', sub: '' };
   const d = new Date(lastFollowup);
@@ -78,25 +160,21 @@ const careStatus = (lastFollowup: string | null) => {
   };
 };
 
-// ✅ v4 ใหม่: จุดความก้าวหน้า (cap 6 จุด + fraction เสมอ)
-const ProgressDots = ({ answered, total }: { answered?: number; total?: number }) => {
+// ✅ v5: จุดความก้าวหน้า = ขั้นตอน care pathway (6 จุด) + tooltip รายขั้น
+const ProgressDots = ({ done, total, detail }: { done?: number; total?: number; detail?: string[] }) => {
   if (!total) return <span className="text-gray-400 text-xs">—</span>;
-  const a = Math.min(answered ?? 0, total);
+  const d = Math.min(done ?? 0, total);
   const dots = Math.min(total, 6);
-  const filled = Math.round((a / total) * dots);
+  const filled = Math.round((d / total) * dots);
+  const tip = detail && detail.length ? `ผ่าน: ${detail.join(' → ')}` : 'ยังไม่มีข้อมูล';
   return (
-    <div className="flex items-center justify-center gap-2 flex-wrap">
+    <div className="flex items-center justify-center gap-2 flex-wrap" title={tip}>
       <div className="flex gap-1">
         {Array.from({ length: dots }).map((_, i) => (
-          <span
-            key={i}
-            className={`w-2.5 h-2.5 rounded-full ${i < filled ? 'bg-green-500' : 'bg-gray-300'}`}
-          />
+          <span key={i} className={`w-2.5 h-2.5 rounded-full ${i < filled ? 'bg-green-500' : 'bg-gray-300'}`} />
         ))}
       </div>
-      <span className={`text-xs font-bold ${a >= total ? 'text-green-600' : 'text-gray-600'}`}>
-        {a}/{total}
-      </span>
+      <span className={`text-xs font-bold ${d >= total ? 'text-green-600' : 'text-gray-600'}`}>{d}/{total}</span>
     </div>
   );
 };
@@ -235,45 +313,16 @@ export default function CarePathwayDashboardPage() {
         (appts || []).forEach((a: any) => { if (!nextMap[a.user_id]) nextMap[a.user_id] = a.appointment_date; });
       }
 
-      // ============================================================
-      // ✅ v4 ใหม่: ความก้าวหน้ารายบุคคล (screening ล่าสุด + นับคำตอบ)
-      // ============================================================
-      let progressMap: Record<string, { answered: number; total: number }> = {};
-      try {
-        const { count: totalQ } = await supabase
-          .from('screening_questions').select('*', { count: 'exact', head: true }).eq('is_active', true);
-        if (totalQ && patientIds.length > 0) {
-          // screening ล่าสุดต่อผู้ป่วย (ลอง sort screening_date → created_at)
-          let scr: any[] = [];
-          for (const col of ['screening_date', 'created_at']) {
-            const { data, error } = await supabase
-              .from('screenings').select('id, user_id').in('user_id', patientIds)
-              .order(col, { ascending: false }).limit(5000);
-            if (!error && data) { scr = data; break; }
-          }
-          const latestByPatient: Record<string, string> = {};
-          (scr || []).forEach((s: any) => { if (!latestByPatient[s.user_id]) latestByPatient[s.user_id] = s.id; });
-          const scrIds = Object.values(latestByPatient);
-          if (scrIds.length > 0) {
-            const { data: resp } = await supabase
-              .from('screening_responses').select('screening_id').in('screening_id', scrIds);
-            const cnt: Record<string, number> = {};
-            (resp || []).forEach((r: any) => { cnt[r.screening_id] = (cnt[r.screening_id] || 0) + 1; });
-            Object.entries(latestByPatient).forEach(([pid, sid]) => {
-              progressMap[pid] = { answered: cnt[sid] || 0, total: totalQ };
-            });
-          }
-        }
-      } catch (e) {
-        console.warn('⚠️ [progress] ไม่สามารถนับความก้าวหน้าได้ (แสดง "—")', e);
-      }
+      // ✅ v5 ใหม่: นับขั้นตอน care pathway (แทนการนับคำตอบแบบประเมิน)
+      const progressMap = await buildCarePathwayProgress(patientIds);
 
       setOverduePatients(rows.map((p: any) => ({
         ...p,
         coach_name: coachNameMap[p.coach_id] || null,
         next_appointment: nextMap[p.id] || null,
-        progress_answered: progressMap[p.id]?.answered,
-        progress_total: progressMap[p.id]?.total,
+        stepsDone: progressMap[p.id]?.done,
+        stepsTotal: progressMap[p.id]?.total,
+        stepsDetail: progressMap[p.id]?.detail,
       })));
       setOverdueTotal(countRes.count || 0);
       setOverduePage(safePage);
@@ -538,7 +587,7 @@ export default function CarePathwayDashboardPage() {
           </div>
         </div>
 
-        {/* ===== หมวดที่ 2: Watchlist (+ สถานะการดูแล + ความก้าวหน้า) ===== */}
+        {/* ===== หมวดที่ 2: Watchlist (+ สถานะการดูแล + ความก้าวหน้าแบบขั้นตอน) ===== */}
         <div>
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 flex-wrap">
             <AlertTriangle className="w-5 h-5 text-red-500" />
@@ -562,9 +611,8 @@ export default function CarePathwayDashboardPage() {
                         <th className="px-4 py-3 text-left font-semibold text-gray-700">HN</th>
                         <th className="px-4 py-3 text-left font-semibold text-gray-700">ชื่อ-นามสกุล</th>
                         <th className="px-4 py-3 text-center font-semibold text-gray-700">ระดับความพร้อม</th>
-                        {/* ✅ v4 ใหม่ */}
                         <th className="px-4 py-3 text-center font-semibold text-gray-700">สถานะการดูแล</th>
-                        <th className="px-4 py-3 text-center font-semibold text-gray-700">ความก้าวหน้า</th>
+                        <th className="px-4 py-3 text-center font-semibold text-gray-700" title="จำนวนขั้นตอน Care Pathway ที่ทำแล้ว (จาก 6 ขั้นตอน)">ความก้าวหน้า</th>
                         <th className="px-4 py-3 text-center font-semibold text-gray-700">โรงพยาบาล</th>
                         <th className="px-4 py-3 text-center font-semibold text-gray-700">โค้ชผู้ดูแล</th>
                         <th className="px-4 py-3 text-center font-semibold text-gray-700">วันนัดถัดไป</th>
@@ -584,16 +632,15 @@ export default function CarePathwayDashboardPage() {
                                 {readinessBadgeText(p.pam_level)}
                               </span>
                             </td>
-                            {/* ✅ v4 ใหม่: สถานะการดูแล */}
                             <td className="px-4 py-3 text-center">
                               <span className={`inline-block px-2 py-1 rounded-full text-xs font-bold whitespace-nowrap ${cs.cls}`}>
                                 {cs.label}
                               </span>
                               {cs.sub && <div className="text-[10px] text-gray-500 mt-0.5">{cs.sub}</div>}
                             </td>
-                            {/* ✅ v4 ใหม่: ความก้าวหน้า */}
+                            {/* ✅ v5: ความก้าวหน้า = ขั้นตอน care pathway */}
                             <td className="px-4 py-3 text-center">
-                              <ProgressDots answered={p.progress_answered} total={p.progress_total} />
+                              <ProgressDots done={p.stepsDone} total={p.stepsTotal} detail={p.stepsDetail} />
                             </td>
                             <td className="px-4 py-3 text-center text-gray-600">{p.hospital_name || '-'}</td>
                             <td className="px-4 py-3 text-center text-gray-600">{p.coach_name || '—'}</td>
