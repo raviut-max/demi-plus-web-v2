@@ -1,15 +1,13 @@
 // app/admin/care-pathway-dashboard/page.tsx
-// ✅ แก้ไขล่าสุด: 14 ธันวาคม 2569 (v3)
+// ✅ แก้ไขล่าสุด: 14 ธันวาคม 2569 (v4)
 // ✅ การแก้ไข:
-//    ปรับ 1: หัวข้อ → "ภาพรวมการติดตามดูแลผู้รับบริการ"
-//    ปรับ 2: การ์ด PAM → "ระดับความพร้อมเพิ่มขึ้น/ลดลง (เดือนนี้)"
-//    ปรับ 3: หัวตาราง → "ระดับความพร้อม"
-//    ปรับ 4: badge → "ยังไม่ได้ประเมิน" (เทา)
-//    ปรับ 5 (ใหม่): สี + ข้อความ badge ตามเอกสารข้อ 2
-//       L1=แดง "ระดับ 1" | L2=เหลือง "ระดับ 2" | L3=น้ำเงิน "ระดับ 3" | L4=เขียว "ระดับ 4"
-//    + เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
-//    + คง saveNavState / clamp / scope / days ครบ
-//    + แก้ syntax ทั้งหมด (select('*'), &&, =>, ไม่มี space ผิดที่)
+//    v3 เดิม: ปรับ 1-5 (หัวข้อ/ระดับความพร้อม/badge สี) ครบแล้ว
+//    v4 ใหม่ (ตามเอกสารข้อ 3): เพิ่มในตาราง Watchlist หลังคอลัมน์ "ระดับความพร้อม"
+//       1. คอลัมน์ "สถานะการดูแล" → ยังไม่เคยติดตาม (แดง) / ติดตามแล้ว (เขียว + วันที่)
+//       2. คอลัมน์ "ความก้าวหน้า" → จุด ✓ เขียว/เทา + fraction (เช่น 2/6)
+//          นับจาก screening ล่าสุด + จำนวนคำตอบใน screening_responses
+//       3. ถ้า query screening ไม่สำเร็จ → แสดง "—" (fallback ไม่พังทั้งหน้า)
+//    + คง saveNavState / clamp / scope / days / badge ระดับ 1-4 ครบ
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -33,6 +31,9 @@ interface WatchlistPatient {
   pam_level: string; hospital_id: string; hospital_name: string;
   coach_id: string | null; coach_name: string | null;
   last_followup: string | null; days_overdue: number; next_appointment: string | null;
+  // ✅ v4 ใหม่
+  progress_answered?: number;
+  progress_total?: number;
 }
 interface UpcomingAppointment {
   appointment_id: string; patient_id: string; appointment_date: string;
@@ -44,8 +45,7 @@ interface UpcomingAppointment {
 const PAGE_SIZE = 10;
 
 // ============================================================
-// ✅ ปรับ 4+5 (ใหม่): helper แสดง badge ระดับความพร้อม ตามเอกสาร
-//   L1=แดง | L2=เหลือง | L3=น้ำเงิน | L4=เขียว | L0/ว่าง=เทา "ยังไม่ได้ประเมิน"
+// ✅ helper แสดง badge ระดับความพร้อม (v3)
 // ============================================================
 const readinessBadgeClass = (level?: string | null) => {
   switch (level) {
@@ -53,7 +53,7 @@ const readinessBadgeClass = (level?: string | null) => {
     case 'L3': return 'bg-blue-100 text-blue-700';
     case 'L2': return 'bg-yellow-100 text-yellow-800';
     case 'L1': return 'bg-red-100 text-red-700';
-    default: return 'bg-gray-100 text-gray-500'; // ยังไม่ได้ประเมิน
+    default: return 'bg-gray-100 text-gray-500';
   }
 };
 const readinessBadgeText = (level?: string | null) => {
@@ -66,21 +66,51 @@ const readinessBadgeText = (level?: string | null) => {
   }
 };
 
+// ✅ v4 ใหม่: สถานะการดูแล
+const careStatus = (lastFollowup: string | null) => {
+  if (!lastFollowup) return { label: 'ยังไม่เคยติดตาม', cls: 'bg-red-100 text-red-600', sub: '' };
+  const d = new Date(lastFollowup);
+  const diff = Math.floor((Date.now() - d.getTime()) / 86400000);
+  return {
+    label: 'ติดตามแล้ว',
+    cls: 'bg-green-100 text-green-700',
+    sub: `${d.toLocaleDateString('th-TH', { day: '2-digit', month: 'short', year: '2-digit' })}${diff >= 0 ? ` (${diff} วันก่อน)` : ''}`,
+  };
+};
+
+// ✅ v4 ใหม่: จุดความก้าวหน้า (cap 6 จุด + fraction เสมอ)
+const ProgressDots = ({ answered, total }: { answered?: number; total?: number }) => {
+  if (!total) return <span className="text-gray-400 text-xs">—</span>;
+  const a = Math.min(answered ?? 0, total);
+  const dots = Math.min(total, 6);
+  const filled = Math.round((a / total) * dots);
+  return (
+    <div className="flex items-center justify-center gap-2 flex-wrap">
+      <div className="flex gap-1">
+        {Array.from({ length: dots }).map((_, i) => (
+          <span
+            key={i}
+            className={`w-2.5 h-2.5 rounded-full ${i < filled ? 'bg-green-500' : 'bg-gray-300'}`}
+          />
+        ))}
+      </div>
+      <span className={`text-xs font-bold ${a >= total ? 'text-green-600' : 'text-gray-600'}`}>
+        {a}/{total}
+      </span>
+    </div>
+  );
+};
+
 // ============================================================
 // ✅ จำตำแหน่งหน้าก่อนออก → คืนค่าตอนกลับ
 // ============================================================
 const NAV_KEY = 'care-pathway-dashboard-nav';
-interface NavState {
-  overduePage: number;
-  upcomingPage: number;
-  scope: 'all' | 'mine';
-  days: number;
-}
+interface NavState { overduePage: number; upcomingPage: number; scope: 'all' | 'mine'; days: number; }
 function readNavState(): NavState | null {
   try {
     const raw = sessionStorage.getItem(NAV_KEY);
     if (!raw) return null;
-    sessionStorage.removeItem(NAV_KEY); // ใช้ครั้งเดียว แล้วล้าง (กันค้าง)
+    sessionStorage.removeItem(NAV_KEY);
     const s = JSON.parse(raw);
     if (typeof s?.overduePage !== 'number' || typeof s?.upcomingPage !== 'number') return null;
     return {
@@ -89,11 +119,8 @@ function readNavState(): NavState | null {
       scope: s.scope === 'mine' ? 'mine' : 'all',
       days: [1, 2, 3, 4, 5].includes(s.days) ? s.days : 3,
     };
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
-
 function applyScope(query: any, userData: any, currentScope: 'all' | 'mine', hIds: string[], isSuper: boolean) {
   if (currentScope === 'mine') return query.eq('coach_id', userData.id);
   if (!isSuper && hIds.length > 0) return query.in('hospital_id', hIds);
@@ -102,8 +129,6 @@ function applyScope(query: any, userData: any, currentScope: 'all' | 'mine', hId
 
 export default function CarePathwayDashboardPage() {
   const router = useRouter();
-
-  // อ่านค่าที่จำไว้ "ครั้งเดียวตอน mount"
   const [savedNav] = useState<NavState | null>(() => readNavState());
   const navConsumedRef = useRef(false);
 
@@ -131,12 +156,9 @@ export default function CarePathwayDashboardPage() {
   const [hospitalIds, setHospitalIds] = useState<string[]>([]);
   const [isSuper, setIsSuper] = useState(false);
 
-  // จำ state ปัจจุบันก่อนออกหน้า (เรียกจากปุ่มดูรายละเอียด/สร้างนัดหมาย/ติดตาม)
   const saveNavState = () => {
     try {
-      sessionStorage.setItem(NAV_KEY, JSON.stringify({
-        overduePage, upcomingPage, scope, days: selectedDays,
-      }));
+      sessionStorage.setItem(NAV_KEY, JSON.stringify({ overduePage, upcomingPage, scope, days: selectedDays }));
     } catch { /* ignore */ }
   };
 
@@ -148,7 +170,6 @@ export default function CarePathwayDashboardPage() {
     }
     setUser(userData);
     loadUserHospital(userData.id);
-    // ถ้ามีค่าที่จำไว้ (กลับมา) → ใช้ scope เดิม ไม่ต้อง override เป็น default
     if (!savedNav) {
       const initialScope = ['doctor', 'helper', 'osm'].includes(userData.role) ? 'mine' : 'all';
       setScope(initialScope);
@@ -192,7 +213,6 @@ export default function CarePathwayDashboardPage() {
       let rows = dataRes.data || [];
       let safePage = page;
 
-      // clamp — ถ้า page ที่จำไว้เกินขอบเขต (ข้อมูลลดลง) → กลับหน้า 1
       if (rows.length === 0 && page > 0 && (countRes.count || 0) > 0) {
         const retry = await applyScope(
           supabase.from('v_overdue_patients').select('*').order('days_overdue', { ascending: false }).range(0, PAGE_SIZE - 1),
@@ -214,7 +234,47 @@ export default function CarePathwayDashboardPage() {
         const { data: appts } = await supabase.from('appointments').select('user_id, appointment_date').in('user_id', patientIds).eq('status', 'scheduled').gte('appointment_date', todayStr).order('appointment_date', { ascending: true });
         (appts || []).forEach((a: any) => { if (!nextMap[a.user_id]) nextMap[a.user_id] = a.appointment_date; });
       }
-      setOverduePatients(rows.map((p: any) => ({ ...p, coach_name: coachNameMap[p.coach_id] || null, next_appointment: nextMap[p.id] || null })));
+
+      // ============================================================
+      // ✅ v4 ใหม่: ความก้าวหน้ารายบุคคล (screening ล่าสุด + นับคำตอบ)
+      // ============================================================
+      let progressMap: Record<string, { answered: number; total: number }> = {};
+      try {
+        const { count: totalQ } = await supabase
+          .from('screening_questions').select('*', { count: 'exact', head: true }).eq('is_active', true);
+        if (totalQ && patientIds.length > 0) {
+          // screening ล่าสุดต่อผู้ป่วย (ลอง sort screening_date → created_at)
+          let scr: any[] = [];
+          for (const col of ['screening_date', 'created_at']) {
+            const { data, error } = await supabase
+              .from('screenings').select('id, user_id').in('user_id', patientIds)
+              .order(col, { ascending: false }).limit(5000);
+            if (!error && data) { scr = data; break; }
+          }
+          const latestByPatient: Record<string, string> = {};
+          (scr || []).forEach((s: any) => { if (!latestByPatient[s.user_id]) latestByPatient[s.user_id] = s.id; });
+          const scrIds = Object.values(latestByPatient);
+          if (scrIds.length > 0) {
+            const { data: resp } = await supabase
+              .from('screening_responses').select('screening_id').in('screening_id', scrIds);
+            const cnt: Record<string, number> = {};
+            (resp || []).forEach((r: any) => { cnt[r.screening_id] = (cnt[r.screening_id] || 0) + 1; });
+            Object.entries(latestByPatient).forEach(([pid, sid]) => {
+              progressMap[pid] = { answered: cnt[sid] || 0, total: totalQ };
+            });
+          }
+        }
+      } catch (e) {
+        console.warn('⚠️ [progress] ไม่สามารถนับความก้าวหน้าได้ (แสดง "—")', e);
+      }
+
+      setOverduePatients(rows.map((p: any) => ({
+        ...p,
+        coach_name: coachNameMap[p.coach_id] || null,
+        next_appointment: nextMap[p.id] || null,
+        progress_answered: progressMap[p.id]?.answered,
+        progress_total: progressMap[p.id]?.total,
+      })));
       setOverdueTotal(countRes.count || 0);
       setOverduePage(safePage);
     } catch (e) { console.error('❌ [loadOverduePage]', e); }
@@ -235,8 +295,6 @@ export default function CarePathwayDashboardPage() {
       if (dataRes.error) throw dataRes.error;
       let rows = (dataRes.data || []) as UpcomingAppointment[];
       let safePage = page;
-
-      // clamp เช่นเดียวกับ watchlist
       if (rows.length === 0 && page > 0 && (countRes.count || 0) > 0) {
         const retry = await applyScope(
           supabase.from('v_upcoming_appointments').select('*').gte('appointment_date', todayStr).lte('appointment_date', untilStr).order('days_until', { ascending: true }).range(0, PAGE_SIZE - 1),
@@ -245,7 +303,6 @@ export default function CarePathwayDashboardPage() {
         rows = (retry.data || []) as UpcomingAppointment[];
         safePage = 0;
       }
-
       setUpcomingAppointments(rows);
       setUpcomingTotal(countRes.count || 0);
       setUpcomingPage(safePage);
@@ -263,12 +320,9 @@ export default function CarePathwayDashboardPage() {
         setHospitalIds(hIds);
         setIsSuper(s);
         await loadStatsAndCounts(user, scope, hIds, s);
-
-        // โหลด "หน้าเดิมที่จำไว้" แทนหน้า 0 (ใช้ครั้งเดียว)
         const startOverdue = !navConsumedRef.current ? (savedNav?.overduePage ?? 0) : 0;
         const startUpcoming = !navConsumedRef.current ? (savedNav?.upcomingPage ?? 0) : 0;
         navConsumedRef.current = true;
-
         await Promise.all([
           loadOverduePage(user, scope, hIds, s, startOverdue),
           loadUpcomingPage(user, scope, hIds, s, startUpcoming, selectedDays),
@@ -319,7 +373,6 @@ export default function CarePathwayDashboardPage() {
           </button>
           <div className="flex items-center justify-between flex-wrap gap-4">
             <div>
-              {/* ✅ ปรับ 1 */}
               <h1 className="text-2xl font-bold text-gray-800">📊 ภาพรวมการติดตามดูแลผู้รับบริการ</h1>
               <p className="text-sm text-gray-500">สรุปผลการดูแลผู้รับบริการตามเส้นทางสุขภาพ (ข้อมูลย้อนหลัง 30 วัน)</p>
             </div>
@@ -394,7 +447,6 @@ export default function CarePathwayDashboardPage() {
                       <tr>
                         <th className="px-6 py-3 text-left font-semibold text-gray-700">HN</th>
                         <th className="px-6 py-3 text-left font-semibold text-gray-700">ชื่อ-นามสกุล</th>
-                        {/* ✅ ปรับ 3 */}
                         <th className="px-6 py-3 text-center font-semibold text-gray-700">ระดับความพร้อม</th>
                         <th className="px-6 py-3 text-center font-semibold text-gray-700">โรงพยาบาล</th>
                         <th className="px-6 py-3 text-center font-semibold text-gray-700">โค้ช</th>
@@ -408,7 +460,6 @@ export default function CarePathwayDashboardPage() {
                         <tr key={a.appointment_id} className="hover:bg-cyan-50/50 transition-colors">
                           <td className="px-6 py-3 font-mono text-gray-600">{a.hospital_number}</td>
                           <td className="px-6 py-3 font-medium text-gray-800">{a.first_name} {a.last_name}</td>
-                          {/* ✅ ปรับ 4+5: badge สีใหม่ */}
                           <td className="px-6 py-3 text-center">
                             <span className={`inline-block px-2 py-1 rounded-full text-xs font-bold whitespace-nowrap ${readinessBadgeClass(a.pam_level)}`}>
                               {readinessBadgeText(a.pam_level)}
@@ -451,7 +502,7 @@ export default function CarePathwayDashboardPage() {
           </div>
         </div>
 
-        {/* ===== หมวดที่ 1: สรุปตัวเลขภาพรวม ===== */}
+        {/* ===== หมวดที่ 1 ===== */}
         <div>
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 flex-wrap">
             <Users className="w-5 h-5 text-blue-600" /> หมวดที่ 1: สรุปตัวเลขภาพรวม
@@ -470,7 +521,6 @@ export default function CarePathwayDashboardPage() {
               <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center"><CalendarX className="w-6 h-6 text-red-600" /></div>
               <div><p className="text-sm text-gray-500">เลยกำหนด (&gt;30 วัน)</p><p className="text-2xl font-bold text-red-600">{stats.overdue_count.toLocaleString()}</p></div>
             </div>
-            {/* ✅ ปรับ 2 */}
             <div className="bg-white rounded-xl shadow-sm border p-5 flex items-center gap-4">
               <div className="w-12 h-12 bg-emerald-100 rounded-full flex items-center justify-center"><TrendingUp className="w-6 h-6 text-emerald-600" /></div>
               <div><p className="text-sm text-gray-500">ระดับความพร้อมเพิ่มขึ้น (เดือนนี้)</p><p className="text-2xl font-bold text-emerald-600">{stats.pam_increased.toLocaleString()}</p></div>
@@ -488,7 +538,7 @@ export default function CarePathwayDashboardPage() {
           </div>
         </div>
 
-        {/* ===== หมวดที่ 2: Watchlist ===== */}
+        {/* ===== หมวดที่ 2: Watchlist (+ สถานะการดูแล + ความก้าวหน้า) ===== */}
         <div>
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 flex-wrap">
             <AlertTriangle className="w-5 h-5 text-red-500" />
@@ -509,53 +559,66 @@ export default function CarePathwayDashboardPage() {
                   <table className="w-full text-sm">
                     <thead className="bg-gray-50 border-b">
                       <tr>
-                        <th className="px-6 py-3 text-left font-semibold text-gray-700">HN</th>
-                        <th className="px-6 py-3 text-left font-semibold text-gray-700">ชื่อ-นามสกุล</th>
-                        {/* ✅ ปรับ 3 */}
-                        <th className="px-6 py-3 text-center font-semibold text-gray-700">ระดับความพร้อม</th>
-                        <th className="px-6 py-3 text-center font-semibold text-gray-700">โรงพยาบาล</th>
-                        <th className="px-6 py-3 text-center font-semibold text-gray-700">โค้ชผู้ดูแล</th>
-                        <th className="px-6 py-3 text-center font-semibold text-gray-700">วันนัดถัดไป</th>
-                        <th className="px-6 py-3 text-center font-semibold text-gray-700">ติดตามล่าสุด</th>
-                        <th className="px-6 py-3 text-center font-semibold text-gray-700">เลยกำหนด</th>
-                        <th className="px-6 py-3 text-center font-semibold text-gray-700">จัดการ</th>
+                        <th className="px-4 py-3 text-left font-semibold text-gray-700">HN</th>
+                        <th className="px-4 py-3 text-left font-semibold text-gray-700">ชื่อ-นามสกุล</th>
+                        <th className="px-4 py-3 text-center font-semibold text-gray-700">ระดับความพร้อม</th>
+                        {/* ✅ v4 ใหม่ */}
+                        <th className="px-4 py-3 text-center font-semibold text-gray-700">สถานะการดูแล</th>
+                        <th className="px-4 py-3 text-center font-semibold text-gray-700">ความก้าวหน้า</th>
+                        <th className="px-4 py-3 text-center font-semibold text-gray-700">โรงพยาบาล</th>
+                        <th className="px-4 py-3 text-center font-semibold text-gray-700">โค้ชผู้ดูแล</th>
+                        <th className="px-4 py-3 text-center font-semibold text-gray-700">วันนัดถัดไป</th>
+                        <th className="px-4 py-3 text-center font-semibold text-gray-700">เลยกำหนด</th>
+                        <th className="px-4 py-3 text-center font-semibold text-gray-700">จัดการ</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y">
-                      {overduePatients.map((p) => (
-                        <tr key={p.id} className="hover:bg-red-50/50 transition-colors">
-                          <td className="px-6 py-3 font-mono text-gray-600">{p.hospital_number}</td>
-                          <td className="px-6 py-3 font-medium text-gray-800">{p.first_name} {p.last_name}</td>
-                          {/* ✅ ปรับ 4+5: badge สีใหม่ */}
-                          <td className="px-6 py-3 text-center">
-                            <span className={`inline-block px-2 py-1 rounded-full text-xs font-bold whitespace-nowrap ${readinessBadgeClass(p.pam_level)}`}>
-                              {readinessBadgeText(p.pam_level)}
-                            </span>
-                          </td>
-                          <td className="px-6 py-3 text-center text-gray-600">{p.hospital_name || '-'}</td>
-                          <td className="px-6 py-3 text-center text-gray-600">{p.coach_name || '—'}</td>
-                          <td className="px-6 py-3 text-center">
-                            {p.next_appointment ? <span className="px-2 py-1 bg-amber-100 text-amber-700 rounded-full text-xs font-medium">{new Date(p.next_appointment).toLocaleDateString('th-TH')}</span> : <span className="text-gray-400 text-xs">—</span>}
-                          </td>
-                          <td className="px-6 py-3 text-center text-gray-600">{p.last_followup ? new Date(p.last_followup).toLocaleDateString('th-TH') : 'ไม่เคย'}</td>
-                          <td className="px-6 py-3 text-center">
-                            <span className="inline-flex items-center gap-1 px-2 py-1 bg-red-100 text-red-700 rounded-full text-xs font-bold">
-                              <CalendarX className="w-3 h-3" />
-                              {p.days_overdue === 999 ? 'ไม่เคยติดตาม' : `${p.days_overdue} วัน`}
-                            </span>
-                          </td>
-                          <td className="px-6 py-3 text-center">
-                            <div className="inline-flex items-center gap-2">
-                              <button onClick={() => { saveNavState(); router.push(`/admin/patients/${p.id}/care-pathway?from=care-pathway-dashboard`); }} className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-500 text-white rounded-lg text-xs hover:bg-blue-600 transition-colors">
-                                <Eye className="w-3 h-3" /> ดูรายละเอียด
-                              </button>
-                              <button onClick={() => { saveNavState(); router.push(`/admin/appointments/new?patient_id=${p.id}&coach_id=${p.coach_id || ''}&from=care-pathway-dashboard`); }} className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-500 text-white rounded-lg text-xs hover:bg-emerald-600 transition-colors">
-                                <CalendarPlus className="w-3 h-3" /> สร้างนัดหมายใหม่
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                      {overduePatients.map((p) => {
+                        const cs = careStatus(p.last_followup);
+                        return (
+                          <tr key={p.id} className="hover:bg-red-50/50 transition-colors">
+                            <td className="px-4 py-3 font-mono text-gray-600">{p.hospital_number}</td>
+                            <td className="px-4 py-3 font-medium text-gray-800">{p.first_name} {p.last_name}</td>
+                            <td className="px-4 py-3 text-center">
+                              <span className={`inline-block px-2 py-1 rounded-full text-xs font-bold whitespace-nowrap ${readinessBadgeClass(p.pam_level)}`}>
+                                {readinessBadgeText(p.pam_level)}
+                              </span>
+                            </td>
+                            {/* ✅ v4 ใหม่: สถานะการดูแล */}
+                            <td className="px-4 py-3 text-center">
+                              <span className={`inline-block px-2 py-1 rounded-full text-xs font-bold whitespace-nowrap ${cs.cls}`}>
+                                {cs.label}
+                              </span>
+                              {cs.sub && <div className="text-[10px] text-gray-500 mt-0.5">{cs.sub}</div>}
+                            </td>
+                            {/* ✅ v4 ใหม่: ความก้าวหน้า */}
+                            <td className="px-4 py-3 text-center">
+                              <ProgressDots answered={p.progress_answered} total={p.progress_total} />
+                            </td>
+                            <td className="px-4 py-3 text-center text-gray-600">{p.hospital_name || '-'}</td>
+                            <td className="px-4 py-3 text-center text-gray-600">{p.coach_name || '—'}</td>
+                            <td className="px-4 py-3 text-center">
+                              {p.next_appointment ? <span className="px-2 py-1 bg-amber-100 text-amber-700 rounded-full text-xs font-medium">{new Date(p.next_appointment).toLocaleDateString('th-TH')}</span> : <span className="text-gray-400 text-xs">—</span>}
+                            </td>
+                            <td className="px-4 py-3 text-center">
+                              <span className="inline-flex items-center gap-1 px-2 py-1 bg-red-100 text-red-700 rounded-full text-xs font-bold">
+                                <CalendarX className="w-3 h-3" />
+                                {p.days_overdue === 999 ? 'ไม่เคยติดตาม' : `${p.days_overdue} วัน`}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-center">
+                              <div className="inline-flex items-center gap-2">
+                                <button onClick={() => { saveNavState(); router.push(`/admin/patients/${p.id}/care-pathway?from=care-pathway-dashboard`); }} className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-500 text-white rounded-lg text-xs hover:bg-blue-600 transition-colors">
+                                  <Eye className="w-3 h-3" /> ดูรายละเอียด
+                                </button>
+                                <button onClick={() => { saveNavState(); router.push(`/admin/appointments/new?patient_id=${p.id}&coach_id=${p.coach_id || ''}&from=care-pathway-dashboard`); }} className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-500 text-white rounded-lg text-xs hover:bg-emerald-600 transition-colors">
+                                  <CalendarPlus className="w-3 h-3" /> สร้างนัดหมายใหม่
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
