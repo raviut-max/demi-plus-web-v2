@@ -1,13 +1,15 @@
 // app/admin/patients/[id]/care-pathway/page.tsx
-// ✅ แก้ไขล่าสุด: 20 พฤศจิกายน 2569 (ฉบับสมบูรณ์ ปลอด syntax error)
-// ✅ ฟีเจอร์:
-//    1. ✅ ปุ่ม "กลับ" ทำงานถูกต้องตามที่มา (Dashboard / จัดการผู้ป่วย)
-//    2. ✅ จำหน้าต้นทางใน sessionStorage (กันหลุดเมื่อกระโดดไปหน้าอื่นแล้วกลับ)
-//    3. ✅ ใช้ useSearchParams + Suspense (กัน build error)
-//    4. ✅ โหลดข้อมูลแบบ parallel (Promise.all) — เร็วขึ้น 3-5 เท่า
-//    5. ✅ ลิงก์ไปหน้าย่อยแนบ ?from=care-pathway เพื่อการนำทางที่ถูกต้อง
+// ✅ v6 — 15 ธ.ค. 2569: สะอาด 100% (build ผ่าน) + แก้ 5 จุดตามเอกสาร + ตัด ➕ ซ้ำ + ผู้รับบริการ
+// ✅ 5 จุดที่แก้ (ตามเอกสารขอเปลี่ยนชื่อ):
+//    ข้อ 1: ไอคอนดูรายละเอียด/แก้ไข → เพิ่มข้อความใต้ไอคอน
+//    ข้อ 2: Badge "PAM: L4" → "ระดับความพร้อม: ระดับ 4" (L1แดง L2เหลือง L3น้ำเงิน L4เขียว L0เทา)
+//    ข้อ 3: หัวขั้น 1 "ทำแบบประเมิน PAM / PROMS" → "ทำแบบประเมินระดับความพร้อม"
+//    ข้อ 4: ข้อมูลประเมิน "PAM: 15 | Level: Champion | Zone: Green Zone" → "ระดับ 4 : มีความพร้อมสูงสุด"
+//    ข้อ 5: หัวข้อ "เส้นทางสุขภาพผู้ป่วย" → "การดูแลและติดตามรายบุคคล (Care Pathway)"
+//    + ปุ่มกลับ → "กลับภาพรวมการดูแลผู้รับบริการ"
+//    + "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
+//    + ตัด ➕ ซ้ำ (actionLabel ไม่มี ➕ เหลือ <Plus /> ตัวเดียว)
 'use client';
-
 import { useEffect, useState, useCallback, Suspense } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase/client';
@@ -18,7 +20,7 @@ import {
 } from 'lucide-react';
 
 // ============================================================
-// 🧰 Helpers
+// 🧰 Helpers — วันที่ไทย
 // ============================================================
 const formatThaiDate = (d: string | null | undefined) => {
   if (!d) return '-';
@@ -29,17 +31,47 @@ const formatThaiDate = (d: string | null | undefined) => {
 };
 
 // ============================================================
+// 🎨 Helpers — ระดับความพร้อม (ตามเอกสารข้อ 2)
+// ============================================================
+const readinessBadgeClass = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'bg-green-100 text-green-700';
+    case 'L3': return 'bg-blue-100 text-blue-700';
+    case 'L2': return 'bg-yellow-100 text-yellow-800';
+    case 'L1': return 'bg-red-100 text-red-700';
+    default: return 'bg-gray-100 text-gray-500';
+  }
+};
+const readinessBadgeText = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'ระดับ 4';
+    case 'L3': return 'ระดับ 3';
+    case 'L2': return 'ระดับ 2';
+    case 'L1': return 'ระดับ 1';
+    default: return 'ยังไม่ได้ประเมิน';
+  }
+};
+// ✅ ข้อ 4: ข้อความเต็มสำหรับข้อมูลการประเมิน
+const readinessLevelFullText = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'ระดับ 4 : มีความพร้อมสูงสุด';
+    case 'L3': return 'ระดับ 3 : มีความพร้อมสูง';
+    case 'L2': return 'ระดับ 2 : มีความพร้อมปานกลาง';
+    case 'L1': return 'ระดับ 1 : มีความพร้อมต่ำ';
+    default: return 'ยังไม่ได้ประเมิน';
+  }
+};
+
+// ============================================================
 // 🧩 Types
 // ============================================================
 type StageStatus = 'done' | 'active' | 'pending';
-
 interface PathEvent {
   key: string;
   date: string | null;
   title: string;
   detail: string;
 }
-
 interface CareStage {
   id: string;
   no: number;
@@ -55,65 +87,66 @@ interface CareStage {
 }
 
 // ============================================================
-// 🗺️ STAGE_META — กำหนด URL พร้อม ?from=care-pathway
+// 🗺️ STAGE_META — actionLabel ตัด ➕ ออก (JSX มี <Plus /> แล้ว)
 // ============================================================
 const STAGE_META = [
   {
     id: 'self', no: 1, title: 'รู้จักตัวเอง',
-    description: 'ทำแบบประเมิน PAM / PROMS — แจ้งจำนวนครั้งที่ทำแล้ว และเพิ่มรอบใหม่ได้',
+    // ✅ ข้อ 3: เปลี่ยน "PAM / PROMS" → "ระดับความพร้อม"
+    description: 'ทำแบบประเมินระดับความพร้อม — แจ้งจำนวนครั้งที่ทำแล้ว และเพิ่มรอบใหม่ได้',
     icon: UserCheck,
-    actionLabel: '➕ เพิ่มรอบทำแบบประเมิน',
+    actionLabel: 'เพิ่มรอบทำแบบประเมิน',
     actionUrl: (p: string) => `/admin/screening?patient_id=${p}`,
-    historyLabel: '📋 ดูประวัติการประเมิน',
+    historyLabel: 'ดูประวัติการประเมิน',
     historyUrl: (p: string) => `/admin/patients/${p}/screening-history?from=care-pathway`,
   },
   {
     id: 'dream', no: 2, title: 'ความฝันของฉัน',
     description: 'ชี้ไปที่การทำความฝัน — เลือกการ์ดความฝัน บันทึก และดูย้อนหลังได้',
     icon: Sparkles,
-    actionLabel: '➕ เลือกความฝันใหม่',
+    actionLabel: 'เลือกความฝันใหม่',
     actionUrl: (p: string) => `/admin/patients/${p}/dream?mode=new`,
-    historyLabel: '📋 ดูความฝันของฉัน',
+    historyLabel: 'ดูความฝันของฉัน',
     historyUrl: (p: string) => `/admin/patients/${p}/dream`,
   },
   {
     id: 'oneday', no: 3, title: 'ชีวิต 1 วันของฉัน',
-    description: 'สรุปกิจวัตรรายวันที่ผู้ป่วยบันทึก แยกตามระดับ PAM Level (L2/L3 หรือ L4)',
+    // ✅ ขั้น 3: PAM Level → ระดับความพร้อม
+    description: 'สรุปกิจวัตรรายวันที่ผู้รับบริการบันทึก แยกตามระดับความพร้อม (ระดับ 2/3 หรือ 4)',
     icon: Activity,
-    actionLabel: '➕ ดูสรุปชีวิต 1 วัน',
+    actionLabel: 'ดูสรุปชีวิต 1 วัน',
     actionUrl: (p: string) => `/admin/patients/${p}/oneday?from=care-pathway`,
-    historyLabel: '📋 ดูย้อนหลัง',
+    historyLabel: 'ดูย้อนหลัง',
     historyUrl: (p: string) => `/admin/patients/${p}/oneday?from=care-pathway`,
   },
   {
     id: 'goals', no: 4, title: 'เป้าหมายและแผนสุขภาพ',
     description: 'ตั้งเป้าหมายสุขภาพและแผนการปฏิบัติ — บันทึกเป็นรอบและดูประวัติได้',
     icon: Target,
-    actionLabel: '➕ จัดการเป้าหมาย',
+    actionLabel: 'จัดการเป้าหมาย',
     actionUrl: (p: string) => `/admin/patients/${p}/goals?from=care-pathway`,
-    historyLabel: '📋 ดูประวัติเป้าหมาย',
+    historyLabel: 'ดูประวัติเป้าหมาย',
     historyUrl: (p: string) => `/admin/patients/${p}/goals?from=care-pathway`,
   },
   {
     id: 'trial', no: 5, title: 'ทดลองทำ',
     description: 'ประวัติการทำตามเป้าหมาย — บันทึกกิจกรรมรายวัน (ทำได้/ไม่ได้ + หมายเหตุ)',
     icon: History,
-    actionLabel: '➕ ดูบันทึกกิจกรรม',
+    actionLabel: 'ดูบันทึกกิจกรรม',
     actionUrl: (p: string) => `/admin/patients/${p}/goals?from=care-pathway`,
-    historyLabel: '📋 ดูประวัติการทำ',
+    historyLabel: 'ดูประวัติการทำ',
     historyUrl: (p: string) => `/admin/patients/${p}/goals?from=care-pathway`,
   },
   {
     id: 'follow', no: 6, title: 'ติดตามต่อเนื่อง',
     description: 'การตามผลต่อเนื่อง — บันทึกน้ำหนัก ความดัน น้ำตาล ความมั่นใจ และแผนปฏิบัติ',
     icon: FileText,
-    actionLabel: '➕ บันทึกการติดตามผล',
+    actionLabel: 'บันทึกการติดตามผล',
     actionUrl: (p: string) => `/admin/appointments/followup/new?patient_id=${p}`,
-    historyLabel: '📋 ดูประวัติการติดตามผล',
+    historyLabel: 'ดูประวัติการติดตามผล',
     historyUrl: (p: string) => `/admin/patients/${p}/followup-history?from=care-pathway`,
   },
 ];
-
 const STATUS_UI: Record<StageStatus, { label: string; badge: string; circle: string; card: string }> = {
   done:    { label: 'เสร็จสิ้น',       badge: 'bg-green-100 text-green-700',   circle: 'bg-green-500 text-white',   card: 'bg-green-50/60 border-green-200' },
   active:  { label: 'กำลังดำเนินการ',  badge: 'bg-blue-100 text-blue-700',     circle: 'bg-blue-500 text-white',    card: 'bg-blue-50/60 border-blue-300' },
@@ -131,13 +164,13 @@ function buildStages(
   followups: any[]
 ): CareStage[] {
   const uniqueDays = new Set(records.map(r => (r.record_date || '').slice(0, 10)).filter(Boolean)).size;
-
   const eventsByStage: Record<string, PathEvent[]> = {
     self: screenings.map((s, i) => ({
       key: `scr-${s.id ?? i}`,
       date: s.screening_date,
       title: `แบบประเมินครั้งที่ ${i + 1}`,
-      detail: `PAM: ${s.pam_total_score ?? '-'} | Level: ${s.pam_level_result || '-'} | Zone: ${s.proms_zone || '-'}`,
+      // ✅ ข้อ 4: "ระดับ 4 : มีความพร้อมสูงสุด" (แทน PAM/Level/Zone)
+      detail: readinessLevelFullText(s.pam_level_result),
     })),
     dream: dreams.map((d, i) => ({
       key: `drm-${d.id ?? i}`,
@@ -220,7 +253,6 @@ function buildStages(
       };
     }),
   };
-
   const doneFlags = [
     screenings.length > 0,
     dreams.some(d => d.status === 'active'),
@@ -230,7 +262,6 @@ function buildStages(
     followups.length > 0,
   ];
   const firstIncomplete = doneFlags.indexOf(false);
-
   return STAGE_META.map((m, i) => {
     const status: StageStatus = doneFlags[i] ? 'done' : (i === firstIncomplete ? 'active' : 'pending');
     return { ...m, status, events: eventsByStage[m.id] || [] };
@@ -246,10 +277,8 @@ function CarePathwayContent() {
   const searchParams = useSearchParams();
   const patientId = params.id as string;
 
-  // ✅ จัดการ "หน้าต้นทาง" (from)
   const fromParam = searchParams.get('from');
   const [fromSource, setFromSource] = useState<string>('patients');
-
   useEffect(() => {
     if (fromParam) {
       sessionStorage.setItem('care_pathway_from', fromParam);
@@ -260,7 +289,6 @@ function CarePathwayContent() {
     }
   }, [fromParam]);
 
-  // ✅ ปุ่มกลับ: ไปถูกหน้าตามต้นทาง
   const handleBack = () => {
     if (fromSource === 'care-pathway-dashboard') {
       router.push('/admin/care-pathway-dashboard');
@@ -278,7 +306,6 @@ function CarePathwayContent() {
   const [errorDetail, setErrorDetail] = useState('');
   const [expanded, setExpanded] = useState<string[]>([]);
 
-  // 🔐 ตรวจสอบ session
   useEffect(() => {
     const userData = checkSession();
     if (!userData) { router.push('/admin/login'); return; }
@@ -288,28 +315,22 @@ function CarePathwayContent() {
     setUser(userData);
   }, [router]);
 
-  // 📡 โหลดข้อมูล
   const load = useCallback(async () => {
     if (!user || !patientId) return;
     setLoading(true);
     const t0 = performance.now();
-
     try {
-      // ดึงข้อมูลผู้ป่วย
       const { data: prof, error: e1 } = await supabase
         .from('profiles')
         .select('id, first_name, last_name, hospital_number, pam_level, zone, age, bmi, hospital_id, coach_id')
         .eq('id', patientId)
         .maybeSingle();
-
       if (e1) throw new Error('profiles: ' + e1.message);
       if (!prof) {
-        setErrorDetail(`ไม่พบผู้ป่วย id: ${patientId}`);
+        setErrorDetail(`ไม่พบผู้รับบริการ id: ${patientId}`);
         setErrorState('notfound');
         return;
       }
-
-      // ตรวจสอบสิทธิ์
       if (!isSuperAdmin(user)) {
         const ids = await getAccessibleHospitalIds(user.id);
         if (prof.hospital_id && !ids.includes(prof.hospital_id)) {
@@ -317,8 +338,6 @@ function CarePathwayContent() {
           return;
         }
       }
-
-      // ✅ โหลดข้อมูลทั้งหมดแบบ parallel (เร็วมาก)
       const [hospRes, uRes, coachRes, scrRes, drmRes, goalsRes, recRes, fuRes] = await Promise.all([
         prof.hospital_id
           ? supabase.from('hospitals').select('id, name, type').eq('id', prof.hospital_id).maybeSingle()
@@ -356,14 +375,11 @@ function CarePathwayContent() {
           .order('followup_date', { ascending: false })
           .limit(30),
       ]);
-
       if (drmRes.error) console.warn('[CarePathway] patient_dreams:', drmRes.error.message);
       if (goalsRes.error) console.warn('[CarePathway] goals:', goalsRes.error.message);
       if (recRes.error) console.warn('[CarePathway] records:', recRes.error.message);
       if (fuRes.error) console.warn('[CarePathway] appointment_followups:', fuRes.error.message);
-
       setRecords(recRes.data || []);
-
       const p = {
         ...prof,
         hospitals: hospRes.data || null,
@@ -371,7 +387,6 @@ function CarePathwayContent() {
         coach_name: coachRes.data?.full_name_th || '-',
       };
       setPatient(p);
-
       const built = buildStages(
         scrRes.data || [],
         drmRes.data || [],
@@ -383,7 +398,6 @@ function CarePathwayContent() {
       setExpanded(built.filter(s => s.status !== 'pending').map(s => s.id));
       setErrorState('none');
       setErrorDetail('');
-
       const t1 = performance.now();
       console.log(`✅ [CarePathway] Loaded in ${(t1 - t0).toFixed(0)}ms`);
     } catch (e: any) {
@@ -409,9 +423,6 @@ function CarePathwayContent() {
     return { total, done, days, pct };
   })();
 
-  // ============================================================
-  // 🖥️ Render
-  // ============================================================
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -429,7 +440,7 @@ function CarePathwayContent() {
         <div className="text-center max-w-lg">
           <AlertCircle className="w-16 h-16 mx-auto mb-4 text-red-300" />
           <h2 className="text-2xl font-bold text-gray-800 mb-2">
-            {errorState === 'denied' ? 'ไม่มีสิทธิ์เข้าถึงข้อมูลผู้ป่วยนี้' : 'ไม่พบข้อมูลผู้ป่วย'}
+            {errorState === 'denied' ? 'ไม่มีสิทธิ์เข้าถึงข้อมูลผู้รับบริการนี้' : 'ไม่พบข้อมูลผู้รับบริการ'}
           </h2>
           {errorDetail && (
             <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-left">
@@ -447,7 +458,6 @@ function CarePathwayContent() {
   }
 
   const doneCount = stages.filter(s => s.status === 'done').length;
-
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Header */}
@@ -455,7 +465,7 @@ function CarePathwayContent() {
         <div className="max-w-5xl mx-auto px-4 py-6">
           <button onClick={handleBack} className="flex items-center gap-2 text-gray-600 hover:text-gray-800 mb-3">
             <ArrowLeft className="w-4 h-4" />
-            {fromSource === 'care-pathway-dashboard' ? 'กลับภาพรวม Care Pathway' : 'กลับหน้าผู้ป่วย'}
+            {fromSource === 'care-pathway-dashboard' ? 'กลับภาพรวมการดูแลผู้รับบริการ' : 'กลับหน้าผู้รับบริการ'}
           </button>
           <div className="flex items-center justify-between flex-wrap gap-3">
             <div className="flex items-center gap-3">
@@ -463,7 +473,8 @@ function CarePathwayContent() {
                 <Route className="w-5 h-5 text-indigo-600" />
               </div>
               <div>
-                <h1 className="text-2xl font-bold text-gray-800">เส้นทางสุขภาพผู้ป่วย (Care Pathway)</h1>
+                {/* ✅ ข้อ 5: เปลี่ยนหัวข้อ */}
+                <h1 className="text-2xl font-bold text-gray-800">การดูแลและติดตามรายบุคคล (Care Pathway)</h1>
                 <p className="text-sm text-gray-500">แต่ละขั้นชี้ไปทำกิจกรรมของตัวเอง — ทำซ้ำได้</p>
               </div>
             </div>
@@ -483,7 +494,10 @@ function CarePathwayContent() {
               <div className="flex flex-wrap gap-2 mt-2 text-xs">
                 <span className="px-2 py-1 bg-gray-100 rounded-full">HN: {patient.hospital_number || '-'}</span>
                 <span className="px-2 py-1 bg-gray-100 rounded-full font-mono">ID: {patient.users?.id_card || '-'}</span>
-                <span className="px-2 py-1 bg-indigo-100 text-indigo-700 rounded-full">PAM: {patient.pam_level || 'L0'}</span>
+                {/* ✅ ข้อ 2+5: PAM → ระดับความพร้อม */}
+                <span className={`px-2 py-1 rounded-full font-semibold ${readinessBadgeClass(patient.pam_level)}`}>
+                  ระดับความพร้อม: {readinessBadgeText(patient.pam_level)}
+                </span>
                 <span className={`px-2 py-1 rounded-full ${
                   patient.zone === 'Red Zone' ? 'bg-red-100 text-red-700' :
                   patient.zone === 'Yellow Zone' ? 'bg-yellow-100 text-yellow-700' :
@@ -504,12 +518,23 @@ function CarePathwayContent() {
                 </span>
               </div>
             </div>
-            <div className="flex gap-2">
-              <button onClick={() => router.push(`/admin/patients/${patient.id}`)} className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg" title="ดูรายละเอียด">
+            {/* ✅ ข้อ 1: เพิ่มข้อความใต้ไอคอน */}
+            <div className="flex gap-3">
+              <button
+                onClick={() => router.push(`/admin/patients/${patient.id}`)}
+                className="flex flex-col items-center gap-1 p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                title="ดูรายละเอียด"
+              >
                 <Eye className="w-5 h-5" />
+                <span className="text-[10px] font-medium text-blue-600">ดูรายละเอียด</span>
               </button>
-              <button onClick={() => router.push(`/admin/patients/${patient.id}/edit`)} className="p-2 text-green-600 hover:bg-green-50 rounded-lg" title="แก้ไข">
+              <button
+                onClick={() => router.push(`/admin/patients/${patient.id}/edit`)}
+                className="flex flex-col items-center gap-1 p-2 text-green-600 hover:bg-green-50 rounded-lg transition-colors"
+                title="แก้ไข"
+              >
                 <Edit className="w-5 h-5" />
+                <span className="text-[10px] font-medium text-green-600">แก้ไข</span>
               </button>
             </div>
           </div>
@@ -553,10 +578,8 @@ function CarePathwayContent() {
                     </span>
                     <span className="text-gray-400 text-sm shrink-0">{isOpen ? '▾' : '▸'}</span>
                   </button>
-
                   {isOpen && (
                     <div className="px-4 pb-4 pl-16">
-                      {/* สถิติของขั้น "ทดลองทำ" */}
                       {stage.id === 'trial' && trialStats.total > 0 && (
                         <div className="mb-3 grid grid-cols-2 md:grid-cols-4 gap-2">
                           <div className="bg-white border rounded-lg p-2 text-center">
@@ -579,12 +602,10 @@ function CarePathwayContent() {
                           </div>
                         </div>
                       )}
-
-                      {/* รายการเหตุการณ์ */}
                       {stage.events.length === 0 ? (
                         <p className="text-sm text-gray-400 italic mb-3">
                           {stage.id === 'trial' || stage.id === 'oneday'
-                            ? '— ยังไม่มีบันทึกกิจกรรมรายวัน (ผู้ป่วยยังไม่ได้ทำจากมือถือ) —'
+                            ? '— ยังไม่มีบันทึกกิจกรรมรายวัน (ผู้รับบริการยังไม่ได้ทำจากมือถือ) —'
                             : stage.id === 'follow'
                               ? '— ยังไม่มีประวัติการตามผล —'
                               : '— ยังไม่มีบันทึกในขั้นนี้ —'}
@@ -594,6 +615,7 @@ function CarePathwayContent() {
                           {stage.events.map((ev) => (
                             <div key={ev.key} className="bg-white rounded-lg border p-3">
                               <p className="text-sm font-medium text-gray-800">{ev.title}</p>
+                              {/* ✅ ข้อ 4: "ระดับ 4 : มีความพร้อมสูงสุด" */}
                               <p className="text-xs text-gray-500">{ev.detail}</p>
                               <p className="text-xs text-blue-600 mt-0.5 flex items-center gap-1">
                                 <Clock className="w-3 h-3" />
@@ -603,8 +625,6 @@ function CarePathwayContent() {
                           ))}
                         </div>
                       )}
-
-                      {/* ปุ่มดำเนินการ */}
                       <div className="flex gap-2 flex-wrap">
                         <button
                           onClick={() => router.push(stage.actionUrl(patientId))}
@@ -634,7 +654,7 @@ function CarePathwayContent() {
 }
 
 // ============================================================
-// 🎁 Default Export — ห่อด้วย Suspense (กัน useSearchParams error ตอน build)
+// 🎁 Default Export — ห่อด้วย Suspense
 // ============================================================
 export default function CarePathwayPage() {
   return (
