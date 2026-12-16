@@ -1,6 +1,5 @@
 // app/admin/reports/patient-record/[id]/page.tsx
-// ✅ ฉบับสมบูรณ์: 29 ตุลาคม 2569
-// ✅ หน้า Preview แสดงผลตรงกับเอกสาร PDF ที่บันทึก (ใช้เทมเพลตกลางตัวเดียวกัน)
+// ✅ v2 — 16 ธ.ค. 2569: เพิ่มการดึง patient_dreams + ส่งเข้า template
 'use client';
 import { useEffect, useState, Suspense } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
@@ -11,7 +10,22 @@ import {
   buildRecordMeta,
   renderPatientPages,
 } from '@/lib/pdf/patientRecordTemplate';
+import { supabase } from '@/lib/supabase/client';
 import { ArrowLeft, Download, LogOut, Loader2, CheckCircle, FileText } from 'lucide-react';
+
+interface DreamRecord {
+  id: string;
+  dream_key: string | null;
+  dream_text: string;
+  intention: string | null;
+  reason: string | null;
+  confidence: number | null;
+  method: string;
+  image_urls: string[];
+  status: string;
+  selected_date: string;
+  created_at: string;
+}
 
 function PatientRecordContent() {
   const router = useRouter();
@@ -25,25 +39,19 @@ function PatientRecordContent() {
   const [followups, setFollowups] = useState<any[]>([]);
   const [screenings, setScreenings] = useState<any[]>([]);
   const [coachName, setCoachName] = useState<string>('-');
+  const [dreams, setDreams] = useState<DreamRecord[]>([]); // ✅ ใหม่
   const [loading, setLoading] = useState(true);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const [isDownloaded, setIsDownloaded] = useState(false);
-
-  // ✅ หน้าเอกสารที่เรนเดอร์จากเทมเพลตกลาง (ตรงกับ PDF ที่จะบันทึก)
   const [pages, setPages] = useState<string[]>([]);
 
   useEffect(() => {
     const userData = checkSession();
-    if (!userData) {
-      router.push('/admin/login');
-      return;
-    }
+    if (!userData) { router.push('/admin/login'); return; }
     setUser(userData);
     loadPatientData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [patientId, router]);
 
-  // ✅ ตั้งชื่อไฟล์ PDF อัตโนมัติ
   useEffect(() => {
     if (patient) {
       const hospitalName = patient.hospitals?.name || 'ไม่ระบุโรงพยาบาล';
@@ -60,6 +68,22 @@ function PatientRecordContent() {
       setFollowups(f);
       setScreenings(s);
       setCoachName(cn);
+
+      // ✅ ดึงความฝันจาก patient_dreams (แทนที่แหล่งเดิม)
+      const { data: dreamsData, error: dreamsError } = await supabase
+        .from('patient_dreams')
+        .select('*')
+        .eq('user_id', patientId)
+        .order('created_at', { ascending: false });
+      if (dreamsError) {
+        console.warn('⚠️ [patient_dreams]', dreamsError.message);
+        setDreams([]);
+      } else {
+        setDreams((dreamsData || []).map((d: any) => ({
+          ...d,
+          image_urls: d.image_urls || [],
+        })));
+      }
     } catch (error) {
       console.error('Error loading patient data:', error);
     } finally {
@@ -67,32 +91,30 @@ function PatientRecordContent() {
     }
   };
 
-  // ✅ สร้างหน้าเอกสาร Preview จากเทมเพลตกลาง (ตัวเดียวกับที่ใช้บันทึก PDF)
+  // ✅ ส่ง dreams เข้า renderPatientPages
   useEffect(() => {
     if (patient) {
       try {
         const meta = buildRecordMeta(user?.full_name_th || 'เจ้าหน้าที่ระบบ', coachName, patient);
-        const htmlPages = renderPatientPages(patient, followups, screenings, meta);
+        // ✅ ส่ง dreams เป็น argument ที่ 5 (ต้องแก้ signature ของ renderPatientPages ด้วย)
+        const htmlPages = renderPatientPages(patient, followups, screenings, meta, dreams);
         setPages(htmlPages);
       } catch (error) {
         console.error('Error rendering preview pages:', error);
       }
     }
-  }, [patient, followups, screenings, coachName, user]);
+  }, [patient, followups, screenings, coachName, user, dreams]);
 
-  // ✅ บันทึก PDF ฉบับสมบูรณ์
   const handleDownloadPDF = async () => {
     if (isGeneratingPDF || !patient) return;
     setIsGeneratingPDF(true);
     try {
       await new Promise(r => setTimeout(r, 300));
       const meta = buildRecordMeta(user?.full_name_th || 'เจ้าหน้าที่ระบบ', coachName, patient);
-      const blob = await generatePatientPDFBlob(patient, followups, screenings, meta);
-
+      const blob = await generatePatientPDFBlob(patient, followups, screenings, meta, dreams);
       const hospitalName = patient.hospitals?.name || 'ไม่ระบุโรงพยาบาล';
       const hn = patient.hospital_number || 'ไม่มีHN';
       const fileName = `${hospitalName}_${hn}_${patient.first_name || ''}_${patient.last_name || ''}`.replace(/\s+/g, '_');
-
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -101,7 +123,6 @@ function PatientRecordContent() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-
       setIsDownloaded(true);
     } catch (error) {
       console.error('❌ [PDF] เกิดข้อผิดพลาด:', error);
@@ -111,15 +132,11 @@ function PatientRecordContent() {
     }
   };
 
-  // ✅ Auto-download เมื่อมี ?auto=true
   useEffect(() => {
     if (isAutoDownload && patient && !isGeneratingPDF && !isDownloaded) {
-      const timer = setTimeout(() => {
-        handleDownloadPDF();
-      }, 2000);
+      const timer = setTimeout(() => { handleDownloadPDF(); }, 2000);
       return () => clearTimeout(timer);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAutoDownload, patient, isDownloaded]);
 
   if (loading) {
@@ -137,7 +154,7 @@ function PatientRecordContent() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
         <div className="text-center">
-          <p className="text-gray-600">ไม่พบข้อมูลผู้ป่วย</p>
+          <p className="text-gray-600">ไม่พบข้อมูลผู้รับบริการ</p>
           <button onClick={() => router.back()} className="mt-4 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">กลับ</button>
         </div>
       </div>
@@ -146,7 +163,6 @@ function PatientRecordContent() {
 
   return (
     <div className="min-h-screen bg-gray-200">
-      {/* Header */}
       <div className="bg-white shadow-sm border-b border-gray-200 sticky top-0 z-40">
         <div className="max-w-7xl mx-auto px-4 py-4">
           <div className="flex items-center justify-between flex-wrap gap-4">
@@ -156,7 +172,7 @@ function PatientRecordContent() {
               </button>
               <div>
                 <h1 className="text-xl font-bold text-gray-800">
-                  📄 ระเบียนคนไข้: {patient.first_name} {patient.last_name}
+                  📄 ระเบียนผู้รับบริการ: {patient.first_name} {patient.last_name}
                 </h1>
                 <p className="text-xs text-gray-600">
                   HN: {patient.hospital_number || '-'} • ผู้ดูแล: {coachName}
@@ -183,15 +199,13 @@ function PatientRecordContent() {
                 onClick={() => { logout(); router.push('/admin/login'); }}
                 className="flex items-center gap-2 px-4 py-3 bg-red-500 text-white rounded-xl hover:bg-red-600 transition-all shadow-lg"
               >
-                <LogOut className="w-4 h-4" />
-                ออกจากระบบ
+                <LogOut className="w-4 h-4" /> ออกจากระบบ
               </button>
             </div>
           </div>
         </div>
       </div>
 
-      {/* ✅ Preview เอกสาร - เรนเดอร์จากเทมเพลตกลาง (ตรงกับ PDF ที่บันทึกทุกหน้า) */}
       <div className="py-8 overflow-x-auto">
         <div className="text-center mb-4">
           <span className="inline-flex items-center gap-2 px-4 py-2 bg-blue-100 text-blue-700 rounded-full text-sm font-medium">
@@ -199,7 +213,6 @@ function PatientRecordContent() {
             ตัวอย่างเอกสารด้านล่างตรงกับไฟล์ PDF ที่จะบันทึกทุกหน้า
           </span>
         </div>
-
         {pages.length === 0 ? (
           <div className="flex items-center justify-center py-20">
             <div className="text-center">

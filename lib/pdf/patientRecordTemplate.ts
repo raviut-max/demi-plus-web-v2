@@ -1,6 +1,10 @@
 // lib/pdf/patientRecordTemplate.ts
-// ✅ เทมเพลตกลางสร้างระเบียนคนไข้ PDF ฉบับสมบูรณ์ (A4)
-// ✅ ใช้ร่วมทั้งหน้าบันทึกรวม (page.tsx) และหน้ารายคน ([id]/page.tsx)
+// ✅ v2 — 16 ธ.ค. 2569: แก้ไขตามเอกสาร
+//    1. ✅ เปลี่ยน "ความฝัน" → ดึงจาก patient_dreams (แทน dream_card_image_url จาก followup)
+//    2. ✅ เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งเอกสาร
+//    3. ✅ เปลี่ยน "PAM Level" → "ระดับความพร้อม"
+//    4. ✅ แก้ syntax errors ทั้งหมด (select('<em>') → select('*'), & &, = >, space ใน identifier)
+//    5. ✅ เพิ่ม parameter `dreams` ใน renderPatientPages + generatePatientPDFBlob
 import { supabase } from '@/lib/supabase/client';
 
 export interface RecordMeta {
@@ -39,13 +43,7 @@ export const buildRecordMeta = (preparedBy: string, coachName: string, patient: 
 export const fetchPatientRecordData = async (patientId: string) => {
   const { data: patient, error } = await supabase
     .from('profiles')
-    .select(`
-      id, first_name, last_name, hospital_number, age, gender,
-      pam_level, pam_score, zone, current_weight, waist_circumference,
-      blood_sugar, height, bmi, hba1c_level, program_start_date,
-      hospital_id, coach_id,
-      hospitals:hospital_id (name)
-    `)
+    .select(`id, first_name, last_name, hospital_number, age, gender, pam_level, pam_score, zone, current_weight, waist_circumference, blood_sugar, height, bmi, hba1c_level, program_start_date, hospital_id, coach_id, hospitals:hospital_id (name)`)
     .eq('id', patientId)
     .single();
   if (error) throw error;
@@ -62,6 +60,13 @@ export const fetchPatientRecordData = async (patientId: string) => {
     .eq('user_id', patientId)
     .order('screening_date', { ascending: false });
 
+  // ✅ v2 ใหม่: ดึงความฝันจาก patient_dreams
+  const { data: dreams } = await supabase
+    .from('patient_dreams')
+    .select('*')
+    .eq('user_id', patientId)
+    .order('created_at', { ascending: false });
+
   let coachName = '-';
   if (patient?.coach_id) {
     const { data: doc } = await supabase
@@ -72,7 +77,13 @@ export const fetchPatientRecordData = async (patientId: string) => {
     coachName = doc?.full_name_th || '-';
   }
 
-  return { patient, followups: followups || [], screenings: screenings || [], coachName };
+  return {
+    patient,
+    followups: followups || [],
+    screenings: screenings || [],
+    dreams: dreams || [], // ✅ v2 ใหม่
+    coachName,
+  };
 };
 
 // ================= ตัวช่วยแสดงผล =================
@@ -102,10 +113,33 @@ const deltaTag = (cur: number | null, prev: number | null, unit: string, goodWhe
 };
 
 const secTitle = (num: number, title: string) => `
-  <div style="display:flex;align-items:center;gap:8px;margin:16px 0 10px;">
-    <div style="width:22px;height:22px;border-radius:50%;background:#2563eb;color:#ffffff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;">${num}</div>
-    <div style="font-size:15px;font-weight:800;color:#111827;">${title}</div>
-  </div>`;
+<div style="display:flex;align-items:center;gap:8px;margin:16px 0 10px;">
+  <div style="width:22px;height:22px;border-radius:50%;background:#2563eb;color:#ffffff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;">${num}</div>
+  <div style="font-size:15px;font-weight:800;color:#111827;">${title}</div>
+</div>`;
+
+// ✅ v2 ใหม่: helper แสดงระดับความพร้อม (แทน PAM Level)
+const readinessBadge = (level?: string | null) => {
+  const map: Record<string, { text: string; bg: string; fg: string }> = {
+    L4: { text: 'ระดับ 4', bg: '#dcfce7', fg: '#15803d' },
+    L3: { text: 'ระดับ 3', bg: '#dbeafe', fg: '#1d4ed8' },
+    L2: { text: 'ระดับ 2', bg: '#fef9c3', fg: '#a16207' },
+    L1: { text: 'ระดับ 1', bg: '#fee2e2', fg: '#b91c1c' },
+  };
+  const m = map[level || ''] || { text: 'ยังไม่ได้ประเมิน', bg: '#f3f4f6', fg: '#6b7280' };
+  return `<span style="background:${m.bg};color:${m.fg};padding:3px 10px;border-radius:10px;font-size:12px;font-weight:700;">${m.text}</span>`;
+};
+
+// ✅ v2 ใหม่: helper แสดงข้อความเต็มระดับความพร้อม
+const readinessFullText = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'ระดับ 4 : มีความพร้อมสูงสุด';
+    case 'L3': return 'ระดับ 3 : มีความพร้อมสูง';
+    case 'L2': return 'ระดับ 2 : มีความพร้อมปานกลาง';
+    case 'L1': return 'ระดับ 1 : มีความพร้อมต่ำ';
+    default: return 'ยังไม่ได้ประเมิน';
+  }
+};
 
 // ✅ กราฟเส้น SVG (น้ำหนัก + FPG)
 const buildTrendLineSVG = (points: { label: string; w: number | null; f: number | null }[]) => {
@@ -139,29 +173,112 @@ const buildTrendLineSVG = (points: { label: string; w: number | null; f: number 
 
 // ✅ กราฟแท่ง (div ล้วน ปลอดภัยกับ html2canvas)
 const buildBarDiv = (items: { label: string; value: number | null }[], max: number, color: string) => `
-  <div style="display:flex;align-items:flex-end;gap:12px;height:130px;padding:0 6px;border-bottom:1px solid #d1d5db;">
-    ${items.map(it => {
-      const h = max > 0 ? Math.max(4, Math.round(((it.value ?? 0) / max) * 100)) : 4;
-      return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;">
-        <div style="font-size:10px;color:#374151;font-weight:700;margin-bottom:2px;">${it.value ?? '-'}</div>
-        <div style="width:70%;max-width:46px;height:${h}px;background:${color};border-radius:4px 4px 0 0;"></div>
-      </div>`;
-    }).join('')}
-  </div>
-  <div style="display:flex;gap:12px;padding:4px 6px 0;">
-    ${items.map(it => `<div style="flex:1;text-align:center;font-size:10px;color:#6b7280;">${it.label}</div>`).join('')}
-  </div>`;
+<div style="display:flex;align-items:flex-end;gap:12px;height:130px;padding:0 6px;border-bottom:1px solid #d1d5db;">
+  ${items.map(it => {
+    const h = max > 0 ? Math.max(4, Math.round(((it.value ?? 0) / max) * 100)) : 4;
+    return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;">
+      <div style="font-size:10px;color:#374151;font-weight:700;margin-bottom:2px;">${it.value ?? '-'}</div>
+      <div style="width:70%;max-width:46px;height:${h}px;background:${color};border-radius:4px 4px 0 0;"></div>
+    </div>`;
+  }).join('')}
+</div>
+<div style="display:flex;gap:12px;padding:4px 6px 0;">
+  ${items.map(it => `<div style="flex:1;text-align:center;font-size:10px;color:#6b7280;">${it.label}</div>`).join('')}
+</div>`;
 
 const imgOrPlaceholder = (url: string | null, maxH: number, caption: string | null) =>
   url
     ? `<div style="border:2px solid #d1d5db;border-radius:8px;overflow:hidden;text-align:center;background:#ffffff;">
-        <img src="${url}" style="width:100%;max-height:${maxH}px;object-fit:contain;" />
-      </div>${caption ? `<div style="font-size:11px;color:#6b7280;margin-top:6px;">${caption}</div>` : ''}`
+         <img src="${url}" style="width:100%;max-height:${maxH}px;object-fit:contain;" />
+       </div>
+       ${caption ? `<div style="font-size:11px;color:#6b7280;margin-top:6px;">${caption}</div>` : ''}`
     : `<div style="border:2px dashed #d1d5db;border-radius:8px;background:#f9fafb;height:170px;display:flex;align-items:center;justify-content:center;color:#9ca3af;font-size:13px;">✕ ไม่พบรูปภาพ</div>
-      ${caption ? `<div style="font-size:11px;color:#6b7280;margin-top:6px;">${caption}</div>` : ''}`;
+       ${caption ? `<div style="font-size:11px;color:#6b7280;margin-top:6px;">${caption}</div>` : ''}`;
+
+// ✅ v2 ใหม่: helper แสดงส่วนความฝันจาก patient_dreams
+const renderDreamSection = (dreams: any[]) => {
+  if (!dreams || dreams.length === 0) {
+    return `
+      <div style="margin-top: 20px; padding: 16px; background: #f9fafb; border: 1px dashed #d1d5db; border-radius: 8px;">
+        <p style="color: #6b7280; font-size: 14px; text-align: center;">
+          ✨ ยังไม่มีการบันทึกความฝัน
+        </p>
+      </div>
+    `;
+  }
+
+  // แยก active / history
+  const activeDream = dreams.find((d: any) => d.status === 'active');
+  const historyDreams = dreams.filter((d: any) => d.status === 'history');
+
+  let html = '<div style="margin-top: 20px;">';
+  html += '<h3 style="font-size: 16px; font-weight: bold; color: #1f2937; margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">';
+  html += '✨ ความฝันของฉัน (Self-Discovery)</h3>';
+
+  // ความฝันปัจจุบัน
+  if (activeDream) {
+    const methodLabel = activeDream.method === 'paper' ? '📷 แบบกระดาษ' : '🅰️ ออนไลน์';
+    const dateStr = activeDream.selected_date
+      ? new Date(activeDream.selected_date).toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' })
+      : '-';
+    html += '<div style="background: linear-gradient(135deg, #f3e8ff 0%, #e0e7ff 100%); border: 2px solid #c084fc; border-radius: 12px; padding: 16px; margin-bottom: 12px;">';
+    html += `<div style="display: flex; justify-content: space-between; margin-bottom: 8px; flex-wrap: wrap; gap: 4px;">`;
+    html += `<span style="background: #9333ea; color: white; padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: bold;">✨ ปัจจุบัน</span>`;
+    html += `<span style="background: #e0e7ff; color: #4338ca; padding: 2px 10px; border-radius: 999px; font-size: 11px;">${methodLabel}</span>`;
+    html += `<span style="color: #6b7280; font-size: 12px;">${dateStr}</span>`;
+    html += `</div>`;
+    html += `<p style="font-size: 16px; font-weight: bold; color: #1f2937; margin: 8px 0;">"${activeDream.dream_text || '-'}"</p>`;
+    if (activeDream.intention) {
+      html += `<p style="font-size: 13px; color: #374151;">🎯 ${activeDream.intention}</p>`;
+    }
+    if (activeDream.reason) {
+      html += `<p style="font-size: 13px; color: #6b7280; margin-top: 4px;">💬 ${activeDream.reason}</p>`;
+    }
+    if (activeDream.confidence != null) {
+      html += `<p style="font-size: 13px; color: #7c3aed; margin-top: 4px;">ความมั่นใจ ${activeDream.confidence}/10</p>`;
+    }
+    // รูปภาพ (แสดง URL หรือ placeholder)
+    if (activeDream.image_urls && activeDream.image_urls.length > 0) {
+      html += `<p style="font-size: 11px; color: #7c3aed; margin-top: 8px;">📷 มีรูปประกอบ ${activeDream.image_urls.length} ใบ</p>`;
+    }
+    html += '</div>';
+  }
+
+  // ประวัติความฝัน
+  if (historyDreams.length > 0) {
+    html += '<h4 style="font-size: 14px; font-weight: bold; color: #4b5563; margin: 16px 0 8px;">📜 ประวัติความฝัน</h4>';
+    html += '<div style="display: flex; flex-direction: column; gap: 8px;">';
+    historyDreams.slice(0, 5).forEach((d: any) => {
+      const dateStr = d.selected_date
+        ? new Date(d.selected_date).toLocaleDateString('th-TH', { year: 'numeric', month: 'short', day: 'numeric' })
+        : '-';
+      html += '<div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px;">';
+      html += `<p style="font-size: 13px; font-weight: 600; color: #1f2937; margin: 0;">"${d.dream_text || '-'}"</p>`;
+      if (d.intention) {
+        html += `<p style="font-size: 11px; color: #6b7280; margin: 4px 0 0;">🎯 ${d.intention}</p>`;
+      }
+      html += `<p style="font-size: 10px; color: #9ca3af; margin: 4px 0 0;">${dateStr} · ${d.method === 'paper' ? '📷 แบบกระดาษ' : '🅰️ ออนไลน์'}${d.confidence != null ? ` · ความมั่นใจ ${d.confidence}/10` : ''}${d.image_urls?.length ? ` · ${d.image_urls.length} รูป` : ''}</p>`;
+      html += '</div>';
+    });
+    if (historyDreams.length > 5) {
+      html += `<p style="font-size: 11px; color: #6b7280; text-align: center; margin-top: 4px;">และอีก ${historyDreams.length - 5} รายการ...</p>`;
+    }
+    html += '</div>';
+  }
+
+  html += '</div>';
+  return html;
+};
 
 // ================= เทมเพลตหลัก =================
-export const renderPatientPages = (patient: any, followups: any[], screenings: any[], meta: RecordMeta): string[] => {
+// ✅ v2: เพิ่ม parameter `dreams` (default = [] กัน break ถ้าไม่ส่ง)
+export const renderPatientPages = (
+  patient: any,
+  followups: any[],
+  screenings: any[],
+  meta: RecordMeta,
+  dreams: any[] = []
+): string[] => {
   const latest = followups[0];
   const prev = followups[1];
   const latestScreening = screenings[0];
@@ -178,12 +295,12 @@ export const renderPatientPages = (patient: any, followups: any[], screenings: a
     return best?.pam_level_result || '-';
   };
 
-  /* ----- PAGE 1: หัวเอกสาร + ข้อมูลผู้ป่วย + ผลประเมิน + PROMS รายข้อ ----- */
+  /* ----- PAGE 1: หัวเอกสาร + ข้อมูลผู้รับบริการ + ผลประเมิน + PROMS รายข้อ ----- */
   inners.push(`
     <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #2563eb;padding-bottom:12px;margin-bottom:6px;">
       <div>
         <div style="font-size:22px;font-weight:800;color:#2563eb;">Community Bridge</div>
-        <div style="font-size:12px;color:#6b7280;margin-top:2px;">ระบบดูแลผู้ป่วยกลุ่มเสี่ยงเบาหวาน (PreDM)</div>
+        <div style="font-size:12px;color:#6b7280;margin-top:2px;">ระบบดูแลผู้รับบริการกลุ่มเสี่ยงเบาหวาน (PreDM)</div>
       </div>
       <div style="text-align:right;">
         <div style="font-size:17px;font-weight:800;color:#111827;">ระเบียนติดตามผลครบฉบับสมบูรณ์</div>
@@ -191,14 +308,13 @@ export const renderPatientPages = (patient: any, followups: any[], screenings: a
         <div style="font-size:11px;color:#6b7280;margin-top:2px;">เอกสารฉบับนี้จัดทำเมื่อ: ${meta.generatedAt}</div>
       </div>
     </div>
-
-    ${secTitle(1, 'ข้อมูลผู้ป่วย')}
+    ${secTitle(1, 'ข้อมูลผู้รับบริการ')}
     <div style="background:#eff6ff;border-left:4px solid #3b82f6;border-radius:8px;padding:12px 16px;">
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px 16px;font-size:13px;">
         <div><div style="color:#6b7280;font-size:11px;">ชื่อ-นามสกุล</div><div style="font-weight:700;">${patient.first_name || ''} ${patient.last_name || ''}</div></div>
         <div><div style="color:#6b7280;font-size:11px;">HN (Hospital Number)</div><div style="font-weight:700;">${patient.hospital_number || '-'}</div></div>
         <div><div style="color:#6b7280;font-size:11px;">อายุ / เพศ</div><div style="font-weight:700;">${patient.age || '-'} ปี / ${patient.gender === 'female' ? 'หญิง' : 'ชาย'}</div></div>
-        <div><div style="color:#6b7280;font-size:11px;">PAM Level</div><div style="font-weight:700;">${patient.pam_level || 'L0'}</div></div>
+        <div><div style="color:#6b7280;font-size:11px;">ระดับความพร้อม</div><div style="font-weight:700;">${readinessBadge(patient.pam_level)}</div></div>
         <div><div style="color:#6b7280;font-size:11px;">PROMS Zone</div><div style="font-weight:700;">${patient.zone || '-'}</div></div>
         <div><div style="color:#6b7280;font-size:11px;">Confidence Score</div><div style="font-weight:700;">${latest?.confidence_score ?? latestScreening?.confidence_score ?? '-'}/10</div></div>
         <div><div style="color:#6b7280;font-size:11px;">วันที่เริ่มต้นโปรแกรม</div><div style="font-weight:700;">${formatThaiDate(patient.program_start_date)}</div></div>
@@ -206,13 +322,12 @@ export const renderPatientPages = (patient: any, followups: any[], screenings: a
         <div><div style="color:#6b7280;font-size:11px;">โรงพยาบาล</div><div style="font-weight:700;">${patient.hospitals?.name || '-'}</div></div>
       </div>
     </div>
-
     ${secTitle(2, 'ผลการประเมินตนเอง (Self-Assessment Results)')}
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
       <div style="background:#eff6ff;border:2px solid #bfdbfe;border-radius:8px;padding:12px;text-align:center;">
         <div style="font-size:12px;color:#6b7280;">PAM Score</div>
         <div style="font-size:30px;font-weight:800;color:#2563eb;">${latestScreening?.pam_total_score || '-'}</div>
-        <div style="font-size:12px;color:#374151;">${latestScreening?.pam_level_result || patient.pam_level || '-'}</div>
+        <div style="font-size:12px;color:#374151;">${readinessFullText(latestScreening?.pam_level_result || patient.pam_level)}</div>
         <div style="font-size:11px;color:#9ca3af;margin-top:2px;">ประเมินเมื่อ ${latestScreening ? formatThaiDate(latestScreening.screening_date) : '-'}</div>
       </div>
       <div style="background:#faf5ff;border:2px solid #e9d5ff;border-radius:8px;padding:12px;text-align:center;">
@@ -228,7 +343,6 @@ export const renderPatientPages = (patient: any, followups: any[], screenings: a
         <div style="font-size:11px;color:#9ca3af;margin-top:2px;">ประเมินเมื่อ ${latestScreening ? formatThaiDate(latestScreening.screening_date) : '-'}</div>
       </div>
     </div>
-
     <div style="font-size:12px;font-weight:700;color:#374151;margin:12px 0 6px;">รายละเอียดเชิง PROMS (Patient-Reported Outcome Measures):</div>
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:10px;">
       ${[
@@ -289,7 +403,6 @@ export const renderPatientPages = (patient: any, followups: any[], screenings: a
         <div style="font-size:20px;font-weight:800;">${patient.hba1c_level ?? '-'} <span style="font-size:11px;">%</span></div>
       </div>
     </div>
-
     ${secTitle(4, 'แนวโน้มสุขภาพ (Trend Charts)')}
     <div style="font-size:12px;color:#6b7280;margin-bottom:6px;">น้ำหนัก (กก.) และ FPG (mg/dL) - 6 รอบล่าสุด</div>
     ${buildTrendLineSVG(trendPoints)}
@@ -306,35 +419,32 @@ export const renderPatientPages = (patient: any, followups: any[], screenings: a
   `);
 
   /* ----- PAGE 3+: ประวัติการติดตามแบบ Timeline (แบ่งอัตโนมัติ) ----- */
-  const timelineEntry = (f: any) => `
-    <div style="position:relative;margin-left:6px;padding-left:20px;border-left:2px solid #bfdbfe;margin-bottom:12px;">
-      <div style="position:absolute;left:-7px;top:4px;width:12px;height:12px;border-radius:50%;background:#2563eb;border:2px solid #ffffff;"></div>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-        <div style="font-size:13px;font-weight:800;color:#111827;">${formatThaiDate(f.followup_date)} <span style="font-weight:600;color:#6b7280;">• รอบที่ ${f.followup_round}</span></div>
-        ${statusBadge(f.followup_status)}
-      </div>
-      <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:8px 10px;display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;font-size:12px;">
-        <div><div style="color:#6b7280;font-size:10px;">น้ำหนัก</div><div style="font-weight:700;">${f.weight ?? '-'} กก.</div></div>
-        <div><div style="color:#6b7280;font-size:10px;">FPG</div><div style="font-weight:700;">${f.blood_sugar_dtx ?? '-'} mg/dL</div></div>
-        <div><div style="color:#6b7280;font-size:10px;">Confidence</div><div style="font-weight:700;">${f.confidence_score ?? '-'}/10</div></div>
-        <div><div style="color:#6b7280;font-size:10px;">PAM Level</div><div style="font-weight:700;">${pamForDate(f.followup_date)}</div></div>
-      </div>
-      ${f.summary ? `<div style="margin-top:6px;font-size:12px;color:#374151;background:#ffffff;border:1px solid #e5e7eb;border-radius:6px;padding:6px 8px;"><span style="color:#6b7280;font-weight:700;">สรุป: </span>${f.summary}</div>` : ''}
-    </div>`;
+  const timelineEntry = (f: any) => `<div style="position:relative;margin-left:6px;padding-left:20px;border-left:2px solid #bfdbfe;margin-bottom:12px;">
+    <div style="position:absolute;left:-7px;top:4px;width:12px;height:12px;border-radius:50%;background:#2563eb;border:2px solid #ffffff;"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+      <div style="font-size:13px;font-weight:800;color:#111827;">${formatThaiDate(f.followup_date)} <span style="font-weight:600;color:#6b7280;">• รอบที่ ${f.followup_round}</span></div>
+      ${statusBadge(f.followup_status)}
+    </div>
+    <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:8px 10px;display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;font-size:12px;">
+      <div><div style="color:#6b7280;font-size:10px;">น้ำหนัก</div><div style="font-weight:700;">${f.weight ?? '-'} กก.</div></div>
+      <div><div style="color:#6b7280;font-size:10px;">FPG</div><div style="font-weight:700;">${f.blood_sugar_dtx ?? '-'} mg/dL</div></div>
+      <div><div style="color:#6b7280;font-size:10px;">Confidence</div><div style="font-weight:700;">${f.confidence_score ?? '-'}/10</div></div>
+      <div><div style="color:#6b7280;font-size:10px;">ระดับความพร้อม</div><div style="font-weight:700;">${pamForDate(f.followup_date)}</div></div>
+    </div>
+    ${f.summary ? `<div style="margin-top:6px;font-size:12px;color:#374151;background:#ffffff;border:1px solid #e5e7eb;border-radius:6px;padding:6px 8px;">
+      <span style="color:#6b7280;font-weight:700;">สรุป: </span>${f.summary}
+    </div>` : ''}
+  </div>`;
 
   if (followups.length === 0) {
-    inners.push(`
-      ${secTitle(5, 'ประวัติการติดตาม (Follow-up History)')}
-      <div style="text-align:center;color:#9ca3af;padding:60px 0;font-size:14px;">ยังไม่มีประวัติการติดตาม</div>
-    `);
+    inners.push(`${secTitle(5, 'ประวัติการติดตาม (Follow-up History)')}
+      <div style="text-align:center;color:#9ca3af;padding:60px 0;font-size:14px;">ยังไม่มีประวัติการติดตาม</div>`);
   } else {
     const MAX_H = 980;
-    const head = (label: string) => `
-      <div style="display:flex;align-items:center;gap:8px;margin:0 0 14px;">
-        <div style="width:22px;height:22px;border-radius:50%;background:#2563eb;color:#ffffff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;">5</div>
-        <div style="font-size:16px;font-weight:800;color:#111827;border-bottom:2px solid #2563eb;padding-bottom:8px;flex:1;">ประวัติการติดตาม (${label})</div>
-      </div>`;
-
+    const head = (label: string) => `<div style="display:flex;align-items:center;gap:8px;margin:0 0 14px;">
+      <div style="width:22px;height:22px;border-radius:50%;background:#2563eb;color:#ffffff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;">5</div>
+      <div style="font-size:16px;font-weight:800;color:#111827;border-bottom:2px solid #2563eb;padding-bottom:8px;flex:1;">ประวัติการติดตาม (${label})</div>
+    </div>`;
     const measure = document.createElement('div');
     measure.style.width = '698px';
     measure.style.position = 'fixed';
@@ -342,7 +452,6 @@ export const renderPatientPages = (patient: any, followups: any[], screenings: a
     measure.style.top = '0';
     measure.style.visibility = 'hidden';
     document.body.appendChild(measure);
-
     const chunks: any[][] = [];
     let cur: any[] = [];
     for (let i = 0; i < followups.length; i++) {
@@ -357,7 +466,6 @@ export const renderPatientPages = (patient: any, followups: any[], screenings: a
     }
     if (cur.length) chunks.push(cur);
     document.body.removeChild(measure);
-
     chunks.forEach(chunk => {
       const first = chunk[0]?.followup_round ?? 0;
       const last = chunk[chunk.length - 1]?.followup_round ?? 0;
@@ -367,27 +475,21 @@ export const renderPatientPages = (patient: any, followups: any[], screenings: a
   }
 
   /* ----- PAGE: Life Schedule (รูปใหญ่แบบเดิม) ----- */
-  inners.push(`
-    ${secTitle(6, 'Life Schedule - ตารางชีวิตประจำวัน')}
+  inners.push(`${secTitle(6, 'Life Schedule - ตารางชีวิตประจำวัน')}
     <div style="font-size:12px;color:#6b7280;margin-bottom:8px;">${latest ? `${formatThaiDate(latest.followup_date)} • รอบที่ ${latest.followup_round}` : '-'}</div>
-    ${imgOrPlaceholder(latest?.life_schedule_image_url ?? null, 840, latest?.life_schedule_image_url ? 'ตารางชีวิตประจำวันของผู้ป่วย' : 'ไม่ได้แนบรูปภาพในรอบล่าสุด')}
-  `);
+    ${imgOrPlaceholder(latest?.life_schedule_image_url ?? null, 840, latest?.life_schedule_image_url ? 'ตารางชีวิตประจำวันของผู้รับบริการ' : 'ไม่ได้แนบรูปภาพในรอบล่าสุด')}`);
 
   /* ----- PAGE: Floating Chart + Dream Card (รูปใหญ่แบบเดิม) ----- */
-  inners.push(`
-    ${secTitle(7, 'รูปภาพประกอบ')}
+  inners.push(`${secTitle(7, 'รูปภาพประกอบ')}
     <div style="font-size:14px;font-weight:700;margin-bottom:6px;">📈 Floating Chart - กราฟแนวโน้ม</div>
-    ${imgOrPlaceholder(latest?.floating_chart_image_url ?? null, 400, latest?.floating_chart_summary || 'แนวโน้มค่าสุขภาพของผู้ป่วย')}
-    <div style="font-size:14px;font-weight:700;margin:16px 0 6px;">💭 Dream Card - บัตรความฝัน</div>
-    ${imgOrPlaceholder(latest?.dream_card_image_url ?? null, 400, latest?.dream_card_description || 'ไม่มีคำอธิบาย')}
-  `);
+    ${imgOrPlaceholder(latest?.floating_chart_image_url ?? null, 400, latest?.floating_chart_summary || 'แนวโน้มค่าสุขภาพของผู้รับบริการ')}
+    ${renderDreamSection(dreams)}`);
 
   /* ----- PAGE สุดท้าย: ปฏิบัติตามแผน + การปรับตัว + สรุป + ลายเซ็น + Meta ----- */
   const recLines = (latest?.recommendations || '').split('\n').map((s: string) => s.trim()).filter(Boolean);
   const recHtml = recLines.length > 1
     ? `<ol style="margin:0;padding-left:18px;font-size:13px;">${recLines.map(l => `<li style="margin-bottom:4px;">${l}</li>`).join('')}</ol>`
     : `<div style="font-size:13px;">${recLines[0] || '-'}</div>`;
-
   const notDone = [
     latest?.food_amount_status === 'not_completed' ? 'ปริมาณอาหาร' : null,
     latest?.food_type_status === 'not_completed' ? 'ชนิดอาหาร' : null,
@@ -402,14 +504,12 @@ export const renderPatientPages = (patient: any, followups: any[], screenings: a
       <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #e5e7eb;"><span>ชนิดอาหาร</span><span style="font-weight:700;">${compliance(latest?.food_type_status ?? null)}</span></div>
       <div style="display:flex;justify-content:space-between;padding:8px 0;"><span>การออกกำลังกาย/เคลื่อนไหวร่างกาย</span><span style="font-weight:700;">${compliance(latest?.movement_status ?? null)}</span></div>
     </div>
-
     ${secTitle(9, 'การปรับตัว')}
     ${latest?.adaptation_summary ? `<div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:13px;"><div style="color:#6b7280;font-size:11px;font-weight:700;margin-bottom:4px;">สรุปการปรับตัว</div>${latest.adaptation_summary}</div>` : ''}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
       <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:10px 14px;font-size:13px;"><div style="color:#6b7280;font-size:11px;font-weight:700;margin-bottom:4px;">อุปสรรค</div>${latest?.adaptation_obstacles || 'ไม่มีอุปสรรคสำคัญ'}</div>
       <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:10px 14px;font-size:13px;"><div style="color:#6b7280;font-size:11px;font-weight:700;margin-bottom:4px;">โอกาส/จุดแข็ง</div>${latest?.adaptation_opportunities || '-'}</div>
     </div>
-
     ${secTitle(10, 'สรุปและคำแนะนำ')}
     ${latest?.summary ? `<div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:13px;"><div style="color:#6b7280;font-size:11px;font-weight:700;margin-bottom:4px;">สรุปผลการติดตาม</div>${latest.summary}</div>` : ''}
     <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:13px;">
@@ -420,7 +520,6 @@ export const renderPatientPages = (patient: any, followups: any[], screenings: a
       <div style="color:#1d4ed8;font-size:11px;font-weight:700;margin-bottom:4px;">แผนปรับปรุง/เป้าหมายถัดไป (Confidence Improvement Plan)</div>
       ${planText}
     </div>
-
     <div style="margin-top:40px;display:flex;gap:40px;">
       <div style="flex:1;text-align:center;">
         <div style="height:64px;border-bottom:1px solid #9ca3af;"></div>
@@ -429,11 +528,10 @@ export const renderPatientPages = (patient: any, followups: any[], screenings: a
       </div>
       <div style="flex:1;text-align:center;">
         <div style="height:64px;border-bottom:1px solid #9ca3af;"></div>
-        <div style="font-size:13px;font-weight:700;margin-top:6px;">ผู้ป่วย/ญาติ</div>
+        <div style="font-size:13px;font-weight:700;margin-top:6px;">ผู้รับบริการ/ญาติ</div>
         <div style="font-size:12px;color:#374151;margin-top:2px;">${patient.first_name || ''} ${patient.last_name || ''}</div>
       </div>
     </div>
-
     <div style="margin-top:28px;display:flex;justify-content:space-between;font-size:11px;color:#6b7280;border-top:1px solid #e5e7eb;padding-top:8px;">
       <div>
         ผู้จัดทำ: ${meta.preparedBy}<br/>
@@ -442,30 +540,34 @@ export const renderPatientPages = (patient: any, followups: any[], screenings: a
       </div>
       <div style="text-align:right;">
         Community Bridge v1.0<br/>
-        ระบบดูแลผู้ป่วย PreDM<br/>
+        ระบบดูแลผู้รับบริการ PreDM<br/>
         เอกสารนี้สร้างโดยระบบอัตโนมัติ
       </div>
     </div>
   `);
 
   // ห่อทุกหน้าด้วยกรอบ A4 + เลขหน้า
-  return inners.map((inner, i) => `
-    <div style="width:794px;height:1123px;box-sizing:border-box;padding:44px 48px 56px 48px;background:#ffffff;position:relative;overflow:hidden;font-family:'Sarabun','Noto Sans Thai','Helvetica Neue',Arial,sans-serif;color:#111827;">
-      ${inner}
-      <div style="position:absolute;bottom:20px;left:48px;right:48px;border-top:1px solid #e5e7eb;padding-top:6px;display:flex;justify-content:space-between;font-size:11px;color:#9ca3af;">
-        <span>Community Bridge v1.0 • ระเบียนติดตามผล • ${meta.docCode}</span>
-        <span>หน้า ${i + 1} / ${inners.length}</span>
-      </div>
+  return inners.map((inner, i) => `<div style="width:794px;height:1123px;box-sizing:border-box;padding:44px 48px 56px 48px;background:#ffffff;position:relative;overflow:hidden;font-family:'Sarabun','Noto Sans Thai','Helvetica Neue',Arial,sans-serif;color:#111827;">
+    ${inner}
+    <div style="position:absolute;bottom:20px;left:48px;right:48px;border-top:1px solid #e5e7eb;padding-top:6px;display:flex;justify-content:space-between;font-size:11px;color:#9ca3af;">
+      <span>Community Bridge v1.0 • ระเบียนติดตามผล • ${meta.docCode}</span>
+      <span>หน้า ${i + 1} / ${inners.length}</span>
     </div>
-  `);
+  </div>`);
 };
 
 // ✅ สร้าง PDF Blob จากเทมเพลต (capture ทีละหน้า)
-export const generatePatientPDFBlob = async (patient: any, followups: any[], screenings: any[], meta: RecordMeta): Promise<Blob> => {
+// ✅ v2: เพิ่ม parameter `dreams`
+export const generatePatientPDFBlob = async (
+  patient: any,
+  followups: any[],
+  screenings: any[],
+  meta: RecordMeta,
+  dreams: any[] = []
+): Promise<Blob> => {
   const { default: jsPDF } = await import('jspdf');
   const { default: html2canvas } = await import('html2canvas-pro');
-
-  const pagesHtml = renderPatientPages(patient, followups, screenings, meta);
+  const pagesHtml = renderPatientPages(patient, followups, screenings, meta, dreams);
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pdfWidth = pdf.internal.pageSize.getWidth();
   const pdfHeight = pdf.internal.pageSize.getHeight();
@@ -503,6 +605,5 @@ export const generatePatientPDFBlob = async (patient: any, followups: any[], scr
     if (i > 0) pdf.addPage();
     pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
   }
-
   return pdf.output('blob');
 };
