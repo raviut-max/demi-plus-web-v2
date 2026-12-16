@@ -1,20 +1,15 @@
 // app/admin/dashboard/page.tsx
-// ✅ แก้ไขล่าสุด: 14 ธันวาคม 2569
-// ✅ การแก้ไข (เปลี่ยนชื่อการ์ดตามเอกสารขอเปลี่ยน):
-//    1. "จัดการผู้ป่วย"                 → "ทะเบียนผู้รับบริการ"
-//    2. "ภาพรวม Care Pathway"          → "ภาพรวมการดูแลผู้รับบริการ (Care pathway)"
-//       + คำอธิบาย → "ดูสถานะการดูแลและติดตามบนเส้นทางสุขภาพ"
-//    3. "ระเบียนคนไข้ (PDF)"            → "บันทึกประวัติ/เวชระเบียนผู้รับบริการ"
-//    4. ปุ่ม Quick Actions Care Pathway → เปลี่ยนชื่อให้สอดคล้อง
-//    5. href / icon / color / logic คงเดิมทั้งหมด
+// ✅ v4 — 16 ธ.ค. 2569: ลบการ์ด "รายงาน" ออก + เปลี่ยน "ผู้ป่วย"→"ผู้รับบริการ" ให้สอดคล้อง + สะอาด build ผ่าน
+// ✅ การ์ดที่คงอยู่ (8 ใบ): ทะเบียนผู้รับบริการ / ภาพรวมการดูแลผู้รับบริการ (Care pathway) /
+//    บันทึกประวัติ/เวชระเบียนผู้รับบริการ / แบบประเมิน / เป้าหมาย / นัดหมาย / จัดการเจ้าหน้าที่ / ตั้งค่า
+// ✅ href / icon / color / logic ทั้งหมดคงเดิม — แก้เฉพาะข้อความ + ลบ 1 เมนู
 'use client';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { checkSession, logout, getDashboardStats, getAccessibleHospitalIds, getUserHospitalInfo } from '@/lib/supabase/queries';
-import { supabase } from '@/lib/supabase/client';
 import {
   Users, FileText, Calendar, Clock, LogOut, UserPlus, UserCheck,
-  Target, ClipboardCheck, BarChart3, Settings, Hospital, Building2,
+  Target, ClipboardCheck, Settings, Hospital, Building2,
   FileSpreadsheet, Download, Printer, Route
 } from 'lucide-react';
 
@@ -41,11 +36,7 @@ interface UserHospital {
   code: string;
   type: 'main' | 'sub';
   parent_id: string | null;
-  parent_hospital?: {
-    id: string;
-    name: string;
-    code: string;
-  };
+  parent_hospital?: { id: string; name: string; code: string };
 }
 
 export default function AdminDashboard() {
@@ -63,10 +54,7 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     const userData = checkSession();
-    if (!userData) {
-      router.push('/admin/login');
-      return;
-    }
+    if (!userData) { router.push('/admin/login'); return; }
     if (!['admin', 'doctor', 'helper', 'osm'].includes(userData.role)) {
       alert('ไม่มีสิทธิ์เข้าถึง');
       router.push('/admin/login');
@@ -75,6 +63,7 @@ export default function AdminDashboard() {
     setUser(userData);
     loadUserHospital(userData.id);
     loadAccessibleHospitals(userData.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
 
   const loadUserHospital = async (userId: string) => {
@@ -112,26 +101,26 @@ export default function AdminDashboard() {
     router.push('/admin/login');
   };
 
-  // ✅ เมนูจัดการระบบ — เปลี่ยนชื่อการ์ดตามเอกสาร
+  // ✅ เมนูจัดการระบบ — ลบ "รายงาน" ออก + เปลี่ยนคำให้สอดคล้อง
   const menuItems: MenuItem[] = [
     {
-      title: 'ทะเบียนผู้รับบริการ', // ✅ เดิม: 'จัดการผู้ป่วย'
-      description: 'เพิ่ม/แก้ไข/ดูข้อมูลผู้ป่วย',
+      title: 'ทะเบียนผู้รับบริการ',
+      description: 'เพิ่ม/แก้ไข/ดูข้อมูลผู้รับบริการ',
       icon: <Users className="w-6 h-6" />,
       color: 'from-blue-500 to-cyan-500',
       href: '/admin/patients',
       allowedRoles: ['admin', 'doctor', 'helper', 'osm'],
     },
     {
-      title: 'ภาพรวมการดูแลผู้รับบริการ (Care pathway)', // ✅ เดิม: 'ภาพรวม Care Pathway'
-      description: 'ดูสถานะการดูแลและติดตามบนเส้นทางสุขภาพ', // ✅ เดิม: 'ดูสถานะเส้นทางสุขภาพผู้ป่วยทั้งระบบ'
+      title: 'ภาพรวมการดูแลผู้รับบริการ (Care pathway)',
+      description: 'ดูสถานะการดูแลและติดตามบนเส้นทางสุขภาพ',
       icon: <Route className="w-6 h-6" />,
       color: 'from-indigo-500 to-purple-500',
       href: '/admin/care-pathway-dashboard',
       allowedRoles: ['admin', 'doctor', 'helper', 'osm'],
     },
     {
-      title: 'บันทึกประวัติ/เวชระเบียนผู้รับบริการ', // ✅ เดิม: 'ระเบียนคนไข้ (PDF)'
+      title: 'บันทึกประวัติ/เวชระเบียนผู้รับบริการ',
       description: 'ดึงระเบียนคนไข้แบบ PDF ทั้งโรงพยาบาลหรือเฉพาะราย',
       icon: <FileSpreadsheet className="w-6 h-6" />,
       color: 'from-indigo-500 to-purple-500',
@@ -141,7 +130,7 @@ export default function AdminDashboard() {
     },
     {
       title: 'แบบประเมิน',
-      description: 'ทำแบบประเมิน PAM และ PROMs',
+      description: 'ทำแบบประเมินระดับความพร้อม (PAM และ PROMs)',
       icon: <ClipboardCheck className="w-6 h-6" />,
       color: 'from-purple-500 to-pink-500',
       href: '/admin/screening',
@@ -149,7 +138,7 @@ export default function AdminDashboard() {
     },
     {
       title: 'เป้าหมาย',
-      description: 'กำหนดและจัดการเป้าหมายผู้ป่วย',
+      description: 'กำหนดและจัดการเป้าหมายผู้รับบริการ',
       icon: <Target className="w-6 h-6" />,
       color: 'from-green-500 to-emerald-500',
       href: '/admin/goals',
@@ -157,7 +146,7 @@ export default function AdminDashboard() {
     },
     {
       title: 'นัดหมาย',
-      description: 'จัดการนัดหมายผู้ป่วย',
+      description: 'จัดการนัดหมายผู้รับบริการ',
       icon: <Calendar className="w-6 h-6" />,
       color: 'from-orange-500 to-red-500',
       href: '/admin/appointments',
@@ -171,14 +160,7 @@ export default function AdminDashboard() {
       href: '/admin/staff',
       allowedRoles: ['admin'],
     },
-    {
-      title: 'รายงาน',
-      description: 'ดูสถิติและรายงาน',
-      icon: <BarChart3 className="w-6 h-6" />,
-      color: 'from-red-500 to-pink-500',
-      href: '/admin/reports',
-      allowedRoles: ['admin', 'doctor', 'helper', 'osm'],
-    },
+    // ✅ ลบ "รายงาน" ออกแล้ว
     {
       title: 'ตั้งค่า',
       description: 'ตั้งค่าระบบและจัดการข้อมูลพื้นฐาน',
@@ -269,7 +251,7 @@ export default function AdminDashboard() {
           <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200 hover:shadow-xl transition-all">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 mb-1">ผู้ป่วยทั้งหมด</p>
+                <p className="text-sm text-gray-600 mb-1">ผู้รับบริการทั้งหมด</p>
                 <p className="text-3xl font-bold text-gray-800">{stats.totalPatients}</p>
                 {accessibleHospitalIds.length > 0 && accessibleHospitalIds.length < 100 && (
                   <p className="text-xs text-gray-400 mt-1">🔒 จาก {accessibleHospitalIds.length} รพ.</p>
@@ -324,7 +306,7 @@ export default function AdminDashboard() {
               className="flex items-center gap-2 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-all"
             >
               <UserPlus className="w-4 h-4" />
-              ลงทะเบียนผู้ป่วยใหม่
+              ลงทะเบียนผู้รับบริการใหม่
             </button>
             <button
               onClick={() => router.push('/admin/screening')}
@@ -363,7 +345,6 @@ export default function AdminDashboard() {
               <Target className="w-4 h-4" />
               จัดการเป้าหมาย
             </button>
-            {/* ✅ ปุ่มลัด Care Pathway — เปลี่ยนชื่อให้สอดคล้องกับการ์ด */}
             <button
               onClick={() => router.push('/admin/care-pathway-dashboard')}
               className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-indigo-500 to-purple-500 text-white rounded-lg hover:from-indigo-600 hover:to-purple-600 transition-all shadow-sm"
