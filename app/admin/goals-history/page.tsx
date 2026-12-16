@@ -1,23 +1,83 @@
 // app/admin/goals-history/page.tsx
-// ✅ v3: รวมทุกฟีเจอร์ — Timeline bar + เป้าหมายหลัก + แสดงรอบ/วันที่ + from parameter
-//    1. Timeline bar อยู่ใต้ Patient Info Card (เหนือเป้าหมายหลัก)
-//    2. แสดงเป้าหมายหลัก 4 ประการ พร้อมรอบและวันที่ที่ตั้ง
-//    3. Header ของแต่ละรอบชัดเจน (กล่องสี 56×56)
-//    4. ขยายทุกรอบอัตโนมัติ + ปุ่มขยาย/ยุบทั้งหมด
-//    5. รองรับ from parameter สำหรับปุ่มกลับ
+// ✅ v4 — 15 ธ.ค. 2569: ฉบับเสร็จสมบูรณ์
+// ✅ การแก้ไข:
+//    1. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
+//    2. เปลี่ยน "PAM Level" → "ระดับความพร้อม"
+//    3. เปลี่ยน badge "PAM: L4" → "ระดับความพร้อม: ระดับ 4" (สีตามเอกสาร)
+//    4. Override ข้อความกิจกรรมตามเอกสาร (คาร์บ/โปรตีน/น้ำ/HIIT/นอน)
+//    5. ใช้ activity_code จริงจาก DB
+//    6. แก้ syntax errors ทั้งหมด
+//    7. เพิ่มปุ่ม "กลับ Care Pathway" ท้ายหน้า
 'use client';
-
 import { useEffect, useState, Suspense, useCallback, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { checkSession, logout, isSuperAdmin, getAccessibleHospitalIds } from '@/lib/supabase/queries';
 import { supabase } from '@/lib/supabase/client';
 import {
   ArrowLeft, LogOut, Search, User, FileText, Calendar, History,
-  CheckCircle, XCircle, Target, Loader2, ChevronDown, ChevronUp,
-  Trophy, CheckCircle2, Circle, Expand, Minimize, Layers
+  CheckCircle, Target, Loader2, ChevronDown, ChevronUp,
+  Trophy, CheckCircle2, Circle, Expand, Minimize, Layers, Route
 } from 'lucide-react';
 
-// ---------- Types ----------
+// ============================================================
+// 🎨 Helpers — ระดับความพร้อม (ตามเอกสารข้อ 2)
+// ============================================================
+const readinessBadgeClass = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'bg-green-100 text-green-700';
+    case 'L3': return 'bg-blue-100 text-blue-700';
+    case 'L2': return 'bg-yellow-100 text-yellow-800';
+    case 'L1': return 'bg-red-100 text-red-700';
+    default: return 'bg-gray-100 text-gray-500';
+  }
+};
+const readinessBadgeText = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'ระดับ 4';
+    case 'L3': return 'ระดับ 3';
+    case 'L2': return 'ระดับ 2';
+    case 'L1': return 'ระดับ 1';
+    default: return 'ยังไม่ได้ประเมิน';
+  }
+};
+
+// ============================================================
+// 📝 Helpers — Override ข้อความกิจกรรม (activity_code จริง)
+// ============================================================
+const ACTIVITY_TEXT: Record<string, string> = {
+  carb_control: 'ควบคุมคาร์บ',
+  reduce_rice: 'ลดข้าวหรือแป้ง',
+  protein_intake: 'กินโปรตีน',
+  water_intake: 'ดื่มน้ำ',
+  hiit: 'ออกกำลังกายสลับช่วงหรืออินเทอร์วอล (Interval)',
+  cardio: 'คาร์ดิโอ',
+  strengthening: 'เวทเทรนนิ่ง',
+  stretching: 'ยืดเหยียด',
+  sleep: 'นอนหลับเพียงพอ',
+};
+const displayName = (g: any) => ACTIVITY_TEXT[g.goal_name] || g.goal_name_th || g.goal_name;
+
+// ============================================================
+// 🧰 Helpers — วันที่ไทย
+// ============================================================
+const formatThaiDate = (d: string | null | undefined) => {
+  if (!d) return '-';
+  const date = new Date(d);
+  if (isNaN(date.getTime())) return '-';
+  const m = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
+  return `${date.getDate()} ${m[date.getMonth()]} ${date.getFullYear() + 543}`;
+};
+const formatThaiDateTime = (d: string | null | undefined) => {
+  if (!d) return '-';
+  const date = new Date(d);
+  if (isNaN(date.getTime())) return '-';
+  const m = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+  return `${date.getDate()} ${m[date.getMonth()]} ${date.getFullYear() + 543} ${date.getHours().toString().padStart(2,'0')}:${date.getMinutes().toString().padStart(2,'0')}`;
+};
+
+// ============================================================
+// 🧩 Types
+// ============================================================
 interface Patient {
   id: string;
   first_name: string;
@@ -30,7 +90,6 @@ interface Patient {
   primary_goal_code?: string;
   hospitals?: { name: string; type: string } | null;
 }
-
 interface GoalRecord {
   id: string;
   user_id: string;
@@ -47,7 +106,6 @@ interface GoalRecord {
   primary_goal_note?: string;
   weekly_goal_note?: string;
 }
-
 interface GoalRound {
   round_number: number;
   is_current: boolean;
@@ -58,7 +116,9 @@ interface GoalRound {
   weekly_goal_note?: string;
 }
 
-// ---------- Constants ----------
+// ============================================================
+// 🏆 Constants — Long-term Goals
+// ============================================================
 const LONG_TERM_GOALS = [
   { code: 'weight', name_th: 'น้ำหนักลด (Weight Reduction)', description: 'ลดลงอย่างน้อย 5-10% และลด Visceral Fat' },
   { code: 'glucose', name_th: 'น้ำตาลลง (Glucose Control)', description: 'ควบคุมระดับน้ำตาลในเลือดให้เข้าสู่เกณฑ์ปกติ' },
@@ -66,24 +126,9 @@ const LONG_TERM_GOALS = [
   { code: 'remission', name_th: 'ภาวะเบาหวานสงบ (Remission)', description: 'บรรลุ HbA1c < 6.5% โดยไม่ต้องใช้ยาต่อเนื่อง' },
 ];
 
-// ---------- Helpers ----------
-const formatThaiDate = (d: string | null | undefined) => {
-  if (!d) return '-';
-  const date = new Date(d);
-  if (isNaN(date.getTime())) return '-';
-  const m = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
-  return `${date.getDate()} ${m[date.getMonth()]} ${date.getFullYear() + 543}`;
-};
-
-const formatThaiDateTime = (d: string | null | undefined) => {
-  if (!d) return '-';
-  const date = new Date(d);
-  if (isNaN(date.getTime())) return '-';
-  const m = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
-  return `${date.getDate()} ${m[date.getMonth()]} ${date.getFullYear() + 543} ${date.getHours().toString().padStart(2,'0')}:${date.getMinutes().toString().padStart(2,'0')}`;
-};
-
-// ---------- Component ----------
+// ============================================================
+// 🖥️ Component หลัก
+// ============================================================
 function GoalsHistoryContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -101,11 +146,7 @@ function GoalsHistoryContent() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [expandedRounds, setExpandedRounds] = useState<Set<number>>(new Set());
   const [accessibleHospitalIds, setAccessibleHospitalIds] = useState<string[]>([]);
-
-  // ✅ Refs สำหรับ scroll ไปยังแต่ละรอบ
   const roundRefs = useRef<Map<number, HTMLDivElement>>(new Map());
-
-  // ✅ State เป้าหมายหลัก
   const [primaryGoalRound, setPrimaryGoalRound] = useState<number | null>(null);
   const [primaryGoalDate, setPrimaryGoalDate] = useState<string | null>(null);
 
@@ -120,17 +161,15 @@ function GoalsHistoryContent() {
       default: return pid ? `/admin/patients/${pid}` : '/admin/dashboard';
     }
   })();
-
   const backLabel = (() => {
     switch (fromParam) {
       case 'care-pathway': return 'กลับ Care Pathway';
       case 'goals': return 'กลับหน้าจัดการเป้าหมาย';
-      case 'patient-goals': return 'กลับหน้าผู้ป่วย';
+      case 'patient-goals': return 'กลับหน้าตั้งเป้าหมาย';
       case 'dashboard': return 'กลับ Dashboard';
-      default: return patientIdFromQuery ? 'กลับหน้าผู้ป่วย' : 'กลับ Dashboard';
+      default: return patientIdFromQuery ? 'กลับหน้าผู้รับบริการ' : 'กลับ Dashboard';
     }
   })();
-
   const handleBack = () => {
     if (!fromParam && typeof window !== 'undefined' && window.history.length > 2) {
       router.back();
@@ -139,7 +178,9 @@ function GoalsHistoryContent() {
     router.push(backTarget);
   };
 
-  // ---------- โหลดข้อมูล ----------
+  // ============================================================
+  // 📡 โหลดข้อมูล
+  // ============================================================
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const userData = checkSession();
@@ -169,22 +210,15 @@ function GoalsHistoryContent() {
         .select(`*, hospitals(id, name, type)`)
         .eq('is_active', true)
         .order('first_name', { ascending: true });
-
       if (hospitalIds && hospitalIds.length > 0) {
         query = query.in('hospital_id', hospitalIds);
       }
-
       const { data, error } = await query;
-      if (error) {
-        console.error('Error loading patients:', error);
-        return;
-      }
-
+      if (error) { console.error('Error loading patients:', error); return; }
       const patientsList: Patient[] = (data || []).map(p => ({
         ...p,
         full_name: `${p.first_name || ''} ${p.last_name || ''}`.trim(),
       }));
-
       setPatients(patientsList);
       setFilteredPatients(patientsList);
     } catch (error) {
@@ -194,7 +228,6 @@ function GoalsHistoryContent() {
     }
   };
 
-  // ✅ Auto-select เมื่อมี patient_id จาก query
   useEffect(() => {
     if (patientIdFromQuery && patients.length > 0) {
       const patient = patients.find(p => p.id === patientIdFromQuery);
@@ -205,7 +238,6 @@ function GoalsHistoryContent() {
     }
   }, [patientIdFromQuery, patients]);
 
-  // ✅ โหลดประวัติเป้าหมาย + เป้าหมายหลัก
   const loadGoalHistory = useCallback(async (patientId: string) => {
     setHistoryLoading(true);
     try {
@@ -217,11 +249,7 @@ function GoalsHistoryContent() {
         .in('status', ['active', 'archived'])
         .order('round_number', { ascending: false })
         .order('created_at', { ascending: false });
-
-      if (error) {
-        console.error('Error loading goal history:', error);
-        return;
-      }
+      if (error) { console.error('Error loading goal history:', error); return; }
 
       const { data: profileData } = await supabase
         .from('profiles')
@@ -236,7 +264,6 @@ function GoalsHistoryContent() {
         if (!roundsMap.has(round)) roundsMap.set(round, []);
         roundsMap.get(round)!.push(goal);
       });
-
       const history: GoalRound[] = Array.from(roundsMap.entries())
         .sort(([a], [b]) => b - a)
         .map(([round, goalsList]) => ({
@@ -248,7 +275,6 @@ function GoalsHistoryContent() {
           primary_goal_note: goalsList[0]?.primary_goal_note,
           weekly_goal_note: goalsList[0]?.weekly_goal_note,
         }));
-
       setGoalHistory(history);
 
       if (profileData?.primary_goal_code) {
@@ -272,7 +298,6 @@ function GoalsHistoryContent() {
         setPrimaryGoalDate(null);
       }
 
-      // ✅ ขยายทุกรอบอัตโนมัติ
       if (history.length > 0) {
         setExpandedRounds(new Set(history.map(r => r.round_number)));
       }
@@ -283,7 +308,9 @@ function GoalsHistoryContent() {
     }
   }, []);
 
-  // ---------- Search ----------
+  // ============================================================
+  // 🔍 Search
+  // ============================================================
   const handleSearch = (value: string) => {
     setSearchTerm(value);
     if (value.trim() === '') {
@@ -318,7 +345,6 @@ function GoalsHistoryContent() {
   const expandAll = () => setExpandedRounds(new Set(goalHistory.map(r => r.round_number)));
   const collapseAll = () => setExpandedRounds(new Set());
 
-  // ✅ Scroll ไปยังรอบที่เลือกจาก timeline
   const scrollToRound = (roundNumber: number) => {
     const el = roundRefs.current.get(roundNumber);
     if (el) {
@@ -330,7 +356,9 @@ function GoalsHistoryContent() {
 
   const handleLogout = () => { logout(); router.push('/admin/login'); };
 
-  // ---------- Render ----------
+  // ============================================================
+  // 🖥️ Render
+  // ============================================================
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -355,7 +383,7 @@ function GoalsHistoryContent() {
                 {backLabel}
               </button>
               <h1 className="text-2xl font-bold text-gray-800">📋 ตรวจสอบประวัติเป้าหมาย</h1>
-              <p className="text-sm text-gray-600">ดูการบันทึกเป้าหมายและหมายเหตุทุกรอบ</p>
+              <p className="text-sm text-gray-600">ดูการบันทึกเป้าหมายและหมายเหตุทุกรอบของผู้รับบริการ</p>
               {fromParam && <p className="text-xs text-gray-400 mt-1">🔗 มาจาก: {fromParam}</p>}
             </div>
             <button
@@ -373,7 +401,7 @@ function GoalsHistoryContent() {
         {!patientIdFromQuery && (
           <div className="bg-white rounded-xl shadow-sm p-6 border">
             <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
-              <Search className="w-5 h-5 text-blue-600" /> ค้นหาผู้ป่วย
+              <Search className="w-5 h-5 text-blue-600" /> ค้นหาผู้รับบริการ
             </h2>
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
@@ -381,7 +409,7 @@ function GoalsHistoryContent() {
                 type="text"
                 value={searchTerm}
                 onChange={(e) => handleSearch(e.target.value)}
-                placeholder="พิมพ์ HN หรือชื่อผู้ป่วย..."
+                placeholder="พิมพ์ HN หรือชื่อผู้รับบริการ..."
                 className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
               />
               {showDropdown && filteredPatients.length > 0 && (
@@ -393,7 +421,7 @@ function GoalsHistoryContent() {
                       className="w-full px-4 py-3 text-left hover:bg-blue-50 border-b border-gray-100 last:border-0"
                     >
                       <p className="font-semibold text-gray-800">{p.hospital_number} - {p.full_name}</p>
-                      <p className="text-sm text-gray-500">PAM: {p.pam_level} | {p.hospitals?.name || '-'}</p>
+                      <p className="text-sm text-gray-500">ระดับความพร้อม: {readinessBadgeText(p.pam_level)} | {p.hospitals?.name || '-'}</p>
                     </button>
                   ))}
                 </div>
@@ -409,10 +437,10 @@ function GoalsHistoryContent() {
                 value=""
                 className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
               >
-                <option value="">-- เลือกผู้ป่วย --</option>
+                <option value="">-- เลือกผู้รับบริการ --</option>
                 {patients.map(p => (
                   <option key={p.id} value={p.id}>
-                    {p.hospital_number} - {p.full_name} (PAM: {p.pam_level})
+                    {p.hospital_number} - {p.full_name} (ระดับความพร้อม: {readinessBadgeText(p.pam_level)})
                   </option>
                 ))}
               </select>
@@ -435,8 +463,10 @@ function GoalsHistoryContent() {
                     <p className="text-sm font-semibold text-blue-900">{selectedPatient.hospital_number}</p>
                   </div>
                   <div>
-                    <p className="text-xs text-blue-600">PAM Level</p>
-                    <p className="text-sm font-semibold text-blue-900">{selectedPatient.pam_level}</p>
+                    <p className="text-xs text-blue-600">ระดับความพร้อม</p>
+                    <p className={`text-sm font-semibold ${readinessBadgeClass(selectedPatient.pam_level)} px-2 py-0.5 rounded-full inline-block`}>
+                      {readinessBadgeText(selectedPatient.pam_level)}
+                    </p>
                   </div>
                   <div>
                     <p className="text-xs text-blue-600">โรงพยาบาล</p>
@@ -452,7 +482,7 @@ function GoalsHistoryContent() {
           </div>
         )}
 
-        {/* ✅ Timeline Bar — ย้ายขึ้นมาอยู่ใต้ Patient Info Card */}
+        {/* ✅ Timeline Bar */}
         {selectedPatient && goalHistory.length > 0 && (
           <div className="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-xl p-4 border border-blue-200">
             <div className="flex items-center gap-2 mb-3">
@@ -603,7 +633,6 @@ function GoalsHistoryContent() {
                 )}
               </div>
             </div>
-
             {historyLoading ? (
               <div className="p-12 text-center">
                 <Loader2 className="w-10 h-10 animate-spin text-blue-500 mx-auto mb-3" />
@@ -613,7 +642,7 @@ function GoalsHistoryContent() {
               <div className="p-12 text-center text-gray-500">
                 <Target className="w-12 h-12 mx-auto mb-3 text-gray-300" />
                 <p className="font-medium">ยังไม่มีประวัติการบันทึกเป้าหมาย</p>
-                <p className="text-sm mt-1">ผู้ป่วยยังไม่ได้ตั้งเป้าหมายในรอบใดๆ</p>
+                <p className="text-sm mt-1">ผู้รับบริการยังไม่ได้ตั้งเป้าหมายในรอบใดๆ</p>
               </div>
             ) : (
               <div className="p-6 space-y-4">
@@ -622,7 +651,6 @@ function GoalsHistoryContent() {
                   const roundRef = (el: HTMLDivElement | null) => {
                     if (el) roundRefs.current.set(round.round_number, el);
                   };
-
                   return (
                     <div
                       key={round.round_number}
@@ -633,7 +661,6 @@ function GoalsHistoryContent() {
                           : 'border-gray-200 bg-white'
                       }`}
                     >
-                      {/* Header ของรอบ */}
                       <button
                         onClick={() => toggleRound(round.round_number)}
                         className="w-full p-5 text-left hover:bg-gray-50/50 transition-colors"
@@ -690,8 +717,6 @@ function GoalsHistoryContent() {
                           </div>
                         </div>
                       </button>
-
-                      {/* เนื้อหาของรอบ */}
                       {isExpanded && (
                         <div className="px-5 pb-5 space-y-4 border-t border-gray-200 pt-4">
                           {(round.primary_goal_note || round.weekly_goal_note) && (
@@ -711,7 +736,6 @@ function GoalsHistoryContent() {
                               )}
                             </div>
                           )}
-
                           <div className="overflow-x-auto">
                             <table className="w-full text-sm">
                               <thead>
@@ -726,7 +750,7 @@ function GoalsHistoryContent() {
                                 {round.goals.map((goal) => (
                                   <tr key={goal.id} className="hover:bg-gray-50">
                                     <td className="px-3 py-2">
-                                      <p className="font-medium text-gray-800">{goal.goal_name_th}</p>
+                                      <p className="font-medium text-gray-800">{displayName(goal)}</p>
                                       <p className="text-xs text-gray-500">{goal.goal_name}</p>
                                     </td>
                                     <td className="px-3 py-2 text-center">
@@ -760,6 +784,16 @@ function GoalsHistoryContent() {
                 })}
               </div>
             )}
+          </div>
+        )}
+
+        {/* ✅ ปุ่มกลับ Care Pathway ท้ายหน้า */}
+        {selectedPatient && (
+          <div className="bg-white rounded-xl shadow-sm p-6 border text-center">
+            <button onClick={() => router.push(`/admin/patients/${selectedPatient.id}/care-pathway`)}
+              className="inline-flex items-center gap-2 px-6 py-3 bg-indigo-500 text-white rounded-lg hover:bg-indigo-600 font-semibold">
+              <Route className="w-5 h-5" /> กลับ Care Pathway
+            </button>
           </div>
         )}
       </div>

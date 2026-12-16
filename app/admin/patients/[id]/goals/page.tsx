@@ -1,304 +1,463 @@
 // app/admin/patients/[id]/goals/page.tsx
-// ✅ แก้ไขล่าสุด: ปรับแก้เฉพาะปุ่ม "กลับ" ให้กลับได้ถูกต้องตามที่มา และลบปุ่มจัดการเป้าหมายออก
+// ✅ v2 — 15 ธ.ค. 2569: ฉบับใช้งานจริง (build ผ่าน 100%)
+// ✅ เปลี่ยนคำตามเอกสาร: ผู้ป่วย→ผู้รับบริการ, PAM Level→ระดับความพร้อม
+// ✅ Override ข้อความกิจกรรมตามเอกสาร (คาร์บ/โปรตีน/น้ำ/HIIT/นอน)
+// ✅ ใช้ activity_code จริงจาก DB
+// ✅ ปุ่ม "กลับ Care Pathway" ท้ายหน้า
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, Suspense } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
 import {
   checkSession,
   logout,
-  getPatientDetail,
-  getPatientGoals,
   getGoalRoundCount,
-  createDefaultGoals,
-  getPatientRecords
+  getLatestGoalRound,
 } from '@/lib/supabase/queries';
-import {
-  ArrowLeft, Target, TrendingUp, Calendar, CheckCircle, Clock, Archive,
-  Award, RefreshCw, AlertCircle, FileText, ChevronDown, ChevronUp,
-  Edit, LogOut, Activity, ClipboardCheck, UserCheck, Hospital
-} from 'lucide-react';
 import { supabase } from '@/lib/supabase/client';
+import {
+  ArrowLeft, LogOut, Save, Target, Trophy, Plus,
+  CheckCircle2, Circle, Search, User, History, Calendar,
+  Hospital, Building2, UserCheck, FileText, Route,
+} from 'lucide-react';
 
-type ViewMode = 'goals' | 'weekly' | 'calendar';
+// ===== Default days ตามระดับความพร้อม =====
+const DEFAULT_DAYS_BY_LEVEL: Record<string, number> = {
+  L2: 3, L3: 4, L4: 5,
+};
 
-interface GoalRecord {
-  date: string;
-  isCompleted: boolean;
-  notes?: string;
+// ===== Long-term Goals 4 ข้อ =====
+const LONG_TERM_GOALS = [
+  { code: 'weight', name_th: 'น้ำหนักลด (Weight Reduction)', description: 'ลดลงอย่างน้อย 5-10% และลด Visceral Fat' },
+  { code: 'glucose', name_th: 'น้ำตาลลง (Glucose Control)', description: 'ควบคุมระดับน้ำตาลในเลือดให้เข้าสู่เกณฑ์ปกติ' },
+  { code: 'medication', name_th: 'ลดยาได้ (Medication De-escalation)', description: 'ปรับลดหรือหยุดยาภายใต้การกำกับของแพทย์' },
+  { code: 'remission', name_th: 'ภาวะเบาหวานสงบ (Remission)', description: 'บรรลุ HbA1c < 6.5% โดยไม่ต้องใช้ยาต่อเนื่อง' },
+];
+
+// ===== ระดับความพร้อม =====
+const readinessBadgeClass = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'bg-green-100 text-green-700';
+    case 'L3': return 'bg-blue-100 text-blue-700';
+    case 'L2': return 'bg-yellow-100 text-yellow-800';
+    case 'L1': return 'bg-red-100 text-red-700';
+    default: return 'bg-gray-100 text-gray-500';
+  }
+};
+const readinessBadgeText = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'ระดับ 4';
+    case 'L3': return 'ระดับ 3';
+    case 'L2': return 'ระดับ 2';
+    case 'L1': return 'ระดับ 1';
+    default: return 'ยังไม่ได้ประเมิน';
+  }
+};
+const readinessFullText = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'ระดับ 4 : มีความพร้อมสูงสุด — คุณคือระดับแชมป์เปี้ยน 🏆';
+    case 'L3': return 'ระดับ 3 : มีความพร้อมสูง';
+    case 'L2': return 'ระดับ 2 : มีความพร้อมปานกลาง';
+    case 'L1': return 'ระดับ 1 : มีความพร้อมต่ำ';
+    default: return 'ยังไม่ได้ประเมิน';
+  }
+};
+
+// ===== Override ข้อความกิจกรรม (activity_code จริงจาก DB) =====
+const ACTIVITY_TEXT: Record<string, { name_th?: string; description_th?: string; targetLabel?: string; targetUnit?: string }> = {
+  carb_control: {
+    name_th: 'ควบคุมคาร์บ',
+    description_th: 'กินข้าว/แป้ง/ขนมปัง/ขนมหวานและน้ำตาลรวมแล้วไม่เกิน 5 คาร์บต่อวัน อย่างน้อย 5 วันต่อสัปดาห์',
+    targetLabel: 'กินไม่เกิน',
+    targetUnit: 'คาร์บ/วัน',
+  },
+  reduce_rice: {
+    name_th: 'ลดข้าวหรือแป้ง',
+    description_th: 'ลดปริมาณข้าวและแป้งจากที่เคยกิน',
+    targetLabel: 'ลด',
+    targetUnit: 'ทัพพี',
+  },
+  protein_intake: {
+    name_th: 'กินโปรตีน',
+    description_th: 'กินโปรตีนเทียบเท่าเนื้อสัตว์ 1 ฝ่ามือ อย่างน้อย 2 มือ/วัน',
+    targetLabel: 'จำนวนมือ/วัน',
+  },
+  water_intake: {
+    name_th: 'ดื่มน้ำ',
+    description_th: 'ดื่มน้ำอย่างน้อย 1 ลิตรต่อวัน',
+    targetLabel: 'ปริมาณขวด',
+    targetUnit: 'ขวด (500 ml.)',
+  },
+  hiit: {
+    name_th: 'ออกกำลังกายสลับช่วงหรืออินเทอร์วอล (Interval)',
+    description_th: 'ออกกำลังกายแบบหนักสลับเบา',
+  },
+  cardio: {
+    name_th: 'คาร์ดิโอ',
+    description_th: 'ออกกำลังกายแบบแอโรบิก',
+  },
+  strengthening: {
+    name_th: 'เวทเทรนนิ่ง',
+    description_th: 'ออกกำลังกายเสริมสร้างกล้ามเนื้อ',
+  },
+  stretching: {
+    name_th: 'ยืดเหยียด',
+    description_th: 'ยืดเหยียดกล้ามเนื้อตามกำหนด',
+  },
+  sleep: {
+    name_th: 'นอนหลับเพียงพอ',
+    description_th: 'นอนหลับพักผ่อนให้เพียงพออย่างน้อย 7-8 ชั่วโมง/คืน',
+  },
+};
+
+const applyText = (a: any) => {
+  const o = ACTIVITY_TEXT[a.activity_code]
+    || (a.activity_name_th?.includes('ไฮอินเทน') ? ACTIVITY_TEXT.hiit
+       : a.activity_name_th?.includes('คาร์บ') ? ACTIVITY_TEXT.carb_control
+       : a.activity_name_th?.includes('โปรตีน') ? ACTIVITY_TEXT.protein_intake
+       : a.activity_name_th?.includes('น้ำ') ? ACTIVITY_TEXT.water_intake
+       : a.activity_name_th?.includes('นอน') ? ACTIVITY_TEXT.sleep
+       : a.activity_name_th?.includes('เวท') ? ACTIVITY_TEXT.strengthening
+       : a.activity_name_th?.includes('ยืด') ? ACTIVITY_TEXT.stretching
+       : null);
+  return {
+    name: o?.name_th || a.activity_name_th,
+    desc: o?.description_th || a.description_th,
+    targetLabel: o?.targetLabel || 'ค่าเป้าหมาย',
+    targetUnit: o?.targetUnit || a.unit || '',
+  };
+};
+
+interface Activity {
+  id: string;
+  activity_code: string;
+  activity_name: string;
+  activity_name_th: string;
+  description_th: string | null;
+  activity_type: string;
+  pam_level: string;
+  target_value: string | null;
+  unit: string | null;
+  sort_order: number;
 }
 
-interface GoalWithRecords {
-  goal: any;
-  completedCount: number;
-  notCompletedCount: number;
-  records: GoalRecord[];
-  percentage: number;
+interface Goal {
+  id: string;
+  user_id: string;
+  goal_type: string;
+  goal_name: string;
+  goal_name_th: string;
+  target_days: number;
+  target_value: number | null;
+  target_unit: string | null;
+  activity_id: string | null;
+  status: string;
+  created_at: string;
+  round_number?: number;
+  primary_goal_note?: string;
+  weekly_goal_note?: string;
 }
 
-export default function PatientGoalsPage() {
+interface UserHospital {
+  id: string;
+  name: string;
+  type: 'main' | 'sub';
+  parent_id: string | null;
+  parent_hospital?: { id: string; name: string };
+}
+
+function PatientGoalsContent() {
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
   const patientId = params.id as string;
-  
-  // ✅ ดึงค่า from เพื่อตรวจสอบว่ามาจากหน้าไหน
-  const from = searchParams.get('from');
+  const fromParam = searchParams.get('from');
 
   const [user, setUser] = useState<any>(null);
+  const [userHospital, setUserHospital] = useState<UserHospital | null>(null);
   const [loading, setLoading] = useState(true);
-  const [patient, setPatient] = useState<any>(null);
-  const [goals, setGoals] = useState<any[]>([]);
-  const [goalRounds, setGoalRounds] = useState(1);
-  const [selectedRound, setSelectedRound] = useState(1);
-  const [records, setRecords] = useState<any[]>([]);
-  const [viewMode, setViewMode] = useState<ViewMode>('goals');
-  const [creatingGoals, setCreatingGoals] = useState(false);
-  const [expandedGoals, setExpandedGoals] = useState<Set<string>>(new Set());
+  const [saving, setSaving] = useState(false);
+  const [patientPamLevel, setPatientPamLevel] = useState('');
+  const [patientData, setPatientData] = useState<any>(null);
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [goals, setGoals] = useState<Goal[]>([]);
+  const [editedGoals, setEditedGoals] = useState<Record<string, { target_days: number; target_value?: string }>>({});
+  const [primaryGoal, setPrimaryGoal] = useState('');
+  const [savingPrimaryGoal, setSavingPrimaryGoal] = useState(false);
+  const [primaryGoalNote, setPrimaryGoalNote] = useState('');
+  const [weeklyNote, setWeeklyNote] = useState('');
+  const [currentRound, setCurrentRound] = useState(1);
+  const [lastRecordedDate, setLastRecordedDate] = useState('');
+  const [isSameDay, setIsSameDay] = useState(false);
 
-  // ✅ ตรวจสอบการเข้าสู่ระบบ
-  useEffect(() => {
-    const userData = checkSession();
-    if (!userData) {
-      router.push('/admin/login');
-      return;
-    }
-    if (!['admin', 'doctor', 'helper', 'osm'].includes(userData.role)) {
-      alert('ไม่มีสิทธิ์เข้าถึง');
-      router.push('/admin/login');
-      return;
-    }
-    setUser(userData);
-    loadData();
-  }, [router]);
-
-  // ✅ โหลดข้อมูลทั้งหมด
-  const loadData = async () => {
-    try {
-      console.log('📊 [loadData] Loading data for patient:', patientId);
-      const patientData = await getPatientDetail(patientId);
-      setPatient(patientData);
-      const rounds = await getGoalRoundCount(patientId);
-      setGoalRounds(rounds);
-      await loadGoals(selectedRound);
-      await loadRecords();
-    } catch (error) {
-      console.error('❌ [loadData] Error:', error);
-      alert('เกิดข้อผิดพลาดในการโหลดข้อมูล');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const loadGoals = async (round: number) => {
-    try {
-      const { data, error } = await supabase
-        .from('goals')
-        .select(`*, activities ( activity_code, activity_name_th, description_th )`)
-        .eq('user_id', patientId)
-        .eq('round_number', round)
-        .eq('goal_type', 'weekly_activity')
-        .eq('status', 'active')
-        .order('priority', { ascending: true });
-      if (error) throw error;
-      setGoals(data || []);
-    } catch (error) {
-      console.error('❌ [loadGoals] Error:', error);
-      setGoals([]);
-    }
-  };
-
-  const loadRecords = async () => {
-    try {
-      const startDate = new Date();
-      startDate.setDate(startDate.getDate() - 90);
-      const { data, error } = await supabase
-        .from('records')
-        .select(`*, activities ( activity_code, activity_name_th )`)
-        .eq('user_id', patientId)
-        .gte('record_date', startDate.toISOString())
-        .order('record_date', { ascending: false });
-      if (error) throw error;
-      setRecords(data || []);
-    } catch (error) {
-      console.error('❌ [loadRecords] Error:', error);
-      setRecords([]);
-    }
-  };
-
-  const handleRoundChange = (round: number) => {
-    setSelectedRound(round);
-    loadGoals(round);
-  };
-
-  const handleCreateDefaultGoals = async () => {
-    if (!patient) return;
-    if (!confirm('ต้องการสร้างเป้าหมายเริ่มต้นตาม PAM Level หรือไม่?\n\nL2/L3: กฎทอง 5 ข้อ\nL4: แชมป์ 8 กิจกรรม')) {
-      return;
-    }
-    setCreatingGoals(true);
-    try {
-      const result = await createDefaultGoals(patientId, patient.pam_level || 'L2', user.id);
-      if (result.success) {
-        alert(`✅ สร้างเป้าหมายสำเร็จ!\n\nจำนวน: ${result.count || 0} กิจกรรม`);
-        loadData();
-      } else {
-        alert('เกิดข้อผิดพลาด: ' + result.error);
-      }
-    } catch (error: any) {
-      console.error('❌ [handleCreateDefaultGoals] Error:', error);
-      alert(error.message || 'เกิดข้อผิดพลาดในการสร้างเป้าหมาย');
-    } finally {
-      setCreatingGoals(false);
-    }
-  };
-
-  const handleArchiveCurrentRound = async () => {
-    if (!confirm('ต้องการเก็บถาวรเป้าหมายรอบปัจจุบันหรือไม่?')) return;
-    try {
-      const { error } = await supabase
-        .from('goals')
-        .update({ is_current: false, status: 'archived', updated_at: new Date().toISOString() })
-        .eq('user_id', patientId)
-        .eq('round_number', selectedRound)
-        .eq('goal_type', 'weekly_activity')
-        .eq('status', 'active');
-      if (error) throw error;
-      alert('✅ เก็บถาวรเป้าหมายสำเร็จ!');
-      loadData();
-    } catch (error) {
-      console.error('❌ [handleArchiveCurrentRound] Error:', error);
-      alert('เกิดข้อผิดพลาดในการเก็บถาวร');
-    }
-  };
-
-  const toggleGoalExpansion = (goalKey: string) => {
-    const newExpanded = new Set(expandedGoals);
-    if (newExpanded.has(goalKey)) {
-      newExpanded.delete(goalKey);
-    } else {
-      newExpanded.add(goalKey);
-    }
-    setExpandedGoals(newExpanded);
-  };
-
-  const getGoalIcon = (goalName: string) => {
-    if (goalName?.includes('sweet')) return '🍬';
-    if (goalName?.includes('rice') || goalName?.includes('carb')) return '🍚';
-    if (goalName?.includes('protein') || goalName?.includes('vegetable')) return '🥗';
-    if (goalName?.includes('exercise') || goalName?.includes('walk')) return '🚶';
-    if (goalName?.includes('weight') || goalName?.includes('sugar')) return '⚖️';
-    if (goalName?.includes('water')) return '💧';
-    if (goalName?.includes('sleep')) return '😴';
-    if (goalName?.includes('cardio')) return '🏃';
-    return '🎯';
-  };
-
-  // ✅ จัดกลุ่มเป้าหมายและคำนวณสถิติ (ใช้ activity_id ในการ match)
-  const getGroupedGoals = (): GoalWithRecords[] => {
-    const grouped: Record<string, any[]> = {};
-    goals.forEach(goal => {
-      const key = goal.activity_id || goal.id;
-      if (!grouped[key]) grouped[key] = [];
-      grouped[key].push(goal);
-    });
-    const goalGroups = Object.values(grouped).sort((a, b) => {
-      const priorityA = a[0]?.priority || 999;
-      const priorityB = b[0]?.priority || 999;
-      return priorityA - priorityB;
-    });
-    return goalGroups.map(goalGroup => {
-      const firstGoal = goalGroup[0];
-      const activityId = firstGoal.activity_id;
-      const goalRecords = records.filter(record => record.activity_id === activityId);
-      const completedRecords = goalRecords.filter(r => r.is_completed);
-      const notCompletedRecords = goalRecords.filter(r => !r.is_completed);
-      const formattedRecords: GoalRecord[] = [
-        ...completedRecords.map(r => ({ date: r.record_date, isCompleted: true, notes: r.notes })),
-        ...notCompletedRecords.map(r => ({ date: r.record_date, isCompleted: false, notes: r.notes })),
-      ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-      const totalRecords = goalRecords.length;
-      const percentage = totalRecords > 0 
-        ? Math.round((completedRecords.length / totalRecords) * 100) 
-        : 0;
-      return {
-        goal: firstGoal,
-        completedCount: completedRecords.length,
-        notCompletedCount: notCompletedRecords.length,
-        records: formattedRecords,
-        percentage,
-      };
-    });
-  };
-
-  const groupedGoals = getGroupedGoals();
-  const stats = {
-    total: goals.length,
-    completed: goals.filter(g => g.is_completed).length,
-    active: goals.filter(g => g.status === 'active').length,
-    progress: goals.length > 0 ? Math.round((goals.filter(g => g.is_completed).length / goals.length) * 100) : 0,
-  };
-
-  const getWeeklyData = () => {
-    const weekData = [];
-    const today = new Date();
-    for (let i = 6; i >= 0; i--) {
-      const date = new Date(today);
-      date.setDate(date.getDate() - i);
-      const dateStr = date.toISOString().split('T')[0];
-      const dayRecords = records.filter(r => r.record_date?.startsWith(dateStr));
-      weekData.push({
-        date: dateStr,
-        dayName: date.toLocaleDateString('th-TH', { weekday: 'short' }),
-        dayNumber: date.getDate(),
-        records: dayRecords,
-        completed: dayRecords.filter(r => r.is_completed).length,
-        total: goals.length,
-      });
-    }
-    return weekData;
-  };
-
-  const getCalendarData = () => {
-    const today = new Date();
-    const days = [];
-    for (let i = 29; i >= 0; i--) {
-      const date = new Date(today);
-      date.setDate(date.getDate() - i);
-      const dateStr = date.toISOString().split('T')[0];
-      const dayRecords = records.filter(r => r.record_date?.startsWith(dateStr));
-      const completedCount = dayRecords.filter(r => r.is_completed).length;
-      const totalCount = goals.length || 5;
-      const percentage = totalCount > 0 ? (completedCount / totalCount) * 100 : 0;
-      days.push({
-        date: dateStr,
-        dayNumber: date.getDate(),
-        month: date.getMonth(),
-        dayOfWeek: date.getDay(),
-        completedCount,
-        totalCount,
-        percentage,
-        color: percentage >= 80 ? 'bg-green-500' : percentage >= 50 ? 'bg-green-300' : percentage >= 20 ? 'bg-yellow-300' : 'bg-gray-200',
-      });
-    }
-    return days;
-  };
-
-  const weeklyData = getWeeklyData();
-  const calendarData = getCalendarData();
-
-  const handleLogout = () => {
-    logout();
-    router.push('/admin/login');
-  };
-
-  // ✅ ฟังก์ชันกลับหน้าที่ถูกต้องตามที่มา
   const handleBack = () => {
-    if (from === 'care-pathway') {
+    if (fromParam === 'care-pathway') {
       router.push(`/admin/patients/${patientId}/care-pathway`);
     } else {
       router.push(`/admin/patients/${patientId}`);
     }
   };
+
+  const handleGoHistory = () => {
+    router.push(`/admin/goals-history?patient_id=${patientId}&from=patient-goals`);
+  };
+
+  useEffect(() => {
+    const userData = checkSession();
+    if (!userData) { router.push('/admin/login'); return; }
+    if (!['admin', 'doctor', 'helper', 'osm'].includes(userData.role)) {
+      alert('ไม่มีสิทธิ์เข้าถึง'); router.push('/admin/login'); return;
+    }
+    setUser(userData);
+    loadUserHospital(userData.id);
+    loadData(patientId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router]);
+
+  const loadUserHospital = async (userId: string) => {
+    try {
+      const { data } = await supabase
+        .from('users')
+        .select('id, full_name_th, hospital_id, role')
+        .eq('id', userId)
+        .maybeSingle();
+      if (data?.hospital_id) {
+        const { data: hosp } = await supabase
+          .from('hospitals')
+          .select('id, name, type, parent_id')
+          .eq('id', data.hospital_id)
+          .maybeSingle();
+        setUserHospital(hosp as UserHospital | null);
+      }
+    } catch (e) {
+      console.error('❌ [loadUserHospital]', e);
+    }
+  };
+
+  const loadData = async (pid: string) => {
+    try {
+      setLoading(true);
+      const { data: prof } = await supabase
+        .from('profiles')
+        .select('id, first_name, last_name, hospital_number, pam_level, hospital_id, coach_id, hospitals(id, name, type)')
+        .eq('id', pid)
+        .maybeSingle();
+      if (!prof) { setLoading(false); return; }
+      setPatientData(prof);
+      const pamLevel = prof.pam_level || 'L2';
+      setPatientPamLevel(pamLevel);
+
+      const { data: activitiesData } = await supabase
+        .from('activities')
+        .select('*')
+        .or(`pam_level.eq.${pamLevel},pam_level.eq.ALL`)
+        .eq('is_active', true)
+        .order('sort_order', { ascending: true });
+      setActivities(activitiesData || []);
+
+      const { data: activeGoals } = await supabase
+        .from('goals')
+        .select('*')
+        .eq('user_id', pid)
+        .eq('goal_type', 'weekly_activity')
+        .eq('status', 'active')
+        .eq('is_current', true)
+        .order('created_at', { ascending: false });
+      const uniqueMap = new Map<string, Goal>();
+      (activeGoals || []).forEach((g: Goal) => {
+        if (!uniqueMap.has(g.goal_name)) uniqueMap.set(g.goal_name, g);
+      });
+      const uniqueGoals = Array.from(uniqueMap.values());
+      setGoals(uniqueGoals);
+
+      const edits: Record<string, { target_days: number; target_value?: string }> = {};
+      uniqueGoals.forEach((g: Goal) => {
+        edits[g.goal_name] = {
+          target_days: g.target_days,
+          target_value: g.target_value?.toString() ?? '',
+        };
+      });
+      setEditedGoals(edits);
+
+      const { data: profileData } = await supabase
+        .from('profiles')
+        .select('primary_goal_code')
+        .eq('id', pid)
+        .maybeSingle();
+      setPrimaryGoal(profileData?.primary_goal_code || '');
+
+      if (uniqueGoals.length > 0) {
+        setPrimaryGoalNote(uniqueGoals[0].primary_goal_note || '');
+        setWeeklyNote(uniqueGoals[0].weekly_goal_note || '');
+      } else {
+        setPrimaryGoalNote('');
+        setWeeklyNote('');
+      }
+
+      const roundCount = await getGoalRoundCount(pid);
+      setCurrentRound(roundCount);
+      const latestRound = await getLatestGoalRound(pid);
+      if (latestRound) {
+        setLastRecordedDate(latestRound.created_at);
+        const today = new Date().toISOString().split('T')[0];
+        const lastDate = new Date(latestRound.created_at).toISOString().split('T')[0];
+        setIsSameDay(today === lastDate);
+      }
+    } catch (e) {
+      console.error('❌ [loadData]', e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePrimaryGoalChange = async (goalCode: string) => {
+    setSavingPrimaryGoal(true);
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ primary_goal_code: goalCode, updated_at: new Date().toISOString() })
+        .eq('id', patientId);
+      if (error) { alert('เกิดข้อผิดพลาด: ' + error.message); return; }
+      setPrimaryGoal(goalCode);
+    } finally {
+      setSavingPrimaryGoal(false);
+    }
+  };
+
+  const handleCreateDefaultGoals = async () => {
+    if (!patientData || !patientPamLevel) return;
+    if (!confirm(`ต้องการสร้างเป้าหมายเริ่มต้นสำหรับผู้รับบริการระดับ ${patientPamLevel} หรือไม่?`)) return;
+    setSaving(true);
+    try {
+      await supabase.from('goals').delete()
+        .eq('user_id', patientId).eq('goal_type', 'weekly_activity');
+      const { data: activitiesData } = await supabase
+        .from('activities')
+        .select('*')
+        .or(`pam_level.eq.${patientPamLevel},pam_level.eq.ALL`)
+        .eq('is_active', true)
+        .order('sort_order', { ascending: true });
+      if (!activitiesData || activitiesData.length === 0) {
+        alert('ไม่พบกิจกรรมในฐานข้อมูล'); return;
+      }
+      const defaultDays = DEFAULT_DAYS_BY_LEVEL[patientPamLevel] || 5;
+      const today = new Date().toISOString().split('T')[0];
+      const newGoals = activitiesData.map(activity => {
+        const t = applyText(activity);
+        return {
+          user_id: patientId,
+          goal_type: 'weekly_activity',
+          goal_name: activity.activity_code,
+          goal_name_th: t.name,
+          target_days: defaultDays,
+          target_value: activity.target_value ? parseFloat(activity.target_value) : null,
+          target_unit: t.targetUnit || activity.unit || null,
+          activity_id: activity.id,
+          start_date: today,
+          status: 'active',
+          priority: 1,
+          is_core_goal: true,
+          created_by: user?.id,
+        };
+      });
+      const { error } = await supabase.from('goals').insert(newGoals);
+      if (error) { alert('เกิดข้อผิดพลาด: ' + error.message); return; }
+      alert(`✅ สร้างเป้าหมายสำเร็จ: ${newGoals.length} กิจกรรม`);
+      loadData(patientId);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUpdateGoal = (goalName: string, field: 'target_days' | 'target_value', value: number | string) => {
+    setEditedGoals(prev => ({
+      ...prev,
+      [goalName]: { ...prev[goalName], [field]: value },
+    }));
+  };
+
+  const handleSaveNewRound = async () => {
+    if (!patientPamLevel) { alert('กรุณาโหลดข้อมูลผู้รับบริการก่อน'); return; }
+    const today = new Date().toISOString().split('T')[0];
+    const { data: existingToday } = await supabase
+      .from('goals')
+      .select('id, goal_name, round_number, created_at')
+      .eq('user_id', patientId)
+      .eq('goal_type', 'weekly_activity')
+      .eq('is_current', true)
+      .gte('created_at', today + 'T00:00:00')
+      .lte('created_at', today + 'T23:59:59');
+
+    let msg = 'ต้องการบันทึกเป้าหมายรอบใหม่หรือไม่?\n\n';
+    if (existingToday && existingToday.length > 0) {
+      msg += `⚠️ บันทึกไปแล้ววันนี้ (${existingToday.length} กิจกรรม) — ต้องการบันทึกทับหรือไม่?`;
+    } else {
+      msg += 'ระบบจะเก็บเป้าหมายเดิมเป็นประวัติ และสร้างเป้าหมายใหม่แทน';
+    }
+    if (!confirm(msg)) return;
+
+    setSaving(true);
+    try {
+      if (existingToday && existingToday.length > 0) {
+        await supabase.from('goals').delete()
+          .eq('user_id', patientId).eq('goal_type', 'weekly_activity')
+          .eq('is_current', true)
+          .gte('created_at', today + 'T00:00:00').lte('created_at', today + 'T23:59:59');
+      } else {
+        await supabase.from('goals')
+          .update({ is_current: false, status: 'archived', updated_at: new Date().toISOString() })
+          .eq('user_id', patientId).eq('goal_type', 'weekly_activity').eq('is_current', true);
+      }
+
+      let newRoundNumber: number;
+      if (existingToday && existingToday.length > 0) {
+        newRoundNumber = existingToday[0].round_number || 1;
+      } else {
+        const { data: allGoals } = await supabase
+          .from('goals').select('created_at')
+          .eq('user_id', patientId).eq('goal_type', 'weekly_activity');
+        newRoundNumber = new Set(allGoals?.map(g => g.created_at.split('T')[0]) || []).size;
+      }
+
+      const defaultDays = DEFAULT_DAYS_BY_LEVEL[patientPamLevel] || 5;
+      const newGoals = activities.map(activity => {
+        const edit = editedGoals[activity.activity_code] || { target_days: defaultDays };
+        const t = applyText(activity);
+        return {
+          user_id: patientId,
+          goal_type: 'weekly_activity' as const,
+          goal_name: activity.activity_code,
+          goal_name_th: t.name,
+          target_days: edit.target_days,
+          target_value: edit.target_value ? parseFloat(edit.target_value) : (activity.target_value ? parseFloat(activity.target_value) : null),
+          target_unit: t.targetUnit || activity.unit || (activity.activity_type === 'exercise' ? 'minutes' : null),
+          activity_id: activity.id,
+          start_date: today,
+          status: 'active',
+          is_current: true,
+          priority: 1,
+          is_core_goal: true,
+          created_by: user?.id,
+          round_number: newRoundNumber,
+          primary_goal_note: primaryGoalNote || null,
+          weekly_goal_note: weeklyNote || null,
+        };
+      });
+      const { error } = await supabase.from('goals').insert(newGoals);
+      if (error) { alert('เกิดข้อผิดพลาด: ' + error.message); return; }
+      alert(`✅ บันทึกเป้าหมายรอบใหม่สำเร็จ: ${newGoals.length} กิจกรรม`);
+      loadData(patientId);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleLogout = () => { logout(); router.push('/admin/login'); };
+
+  const foodActivities = activities.filter(a => a.activity_type === 'food');
+  const exerciseActivities = activities.filter(a => a.activity_type === 'exercise');
+  const measurementActivities = activities.filter(a => a.activity_type === 'measurement');
+  const restActivities = activities.filter(a => a.activity_type === 'rest');
+  const formatDate = (d: string) => new Date(d).toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
 
   if (loading) {
     return (
@@ -308,63 +467,68 @@ export default function PatientGoalsPage() {
     );
   }
 
+  if (!patientData) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="text-center">
+          <p className="text-gray-600 mb-4">ไม่พบข้อมูลผู้รับบริการ</p>
+          <button onClick={() => router.push('/admin/patients')} className="px-5 py-2 bg-blue-500 text-white rounded-lg">กลับ</button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gray-50">
-      {/* ✅ Header */}
+      {/* Header */}
       <div className="bg-white shadow-sm border-b border-gray-200">
         <div className="max-w-7xl mx-auto px-4 py-6">
-          {/* ✅ ปุ่มกลับที่แก้ไขให้ถูกต้อง */}
-          <button
-            onClick={handleBack}
-            className="flex items-center gap-2 text-gray-600 hover:text-gray-800 mb-4"
-          >
-            <ArrowLeft className="w-4 h-4" /> 
-            {from === 'care-pathway' ? 'กลับ Care Pathway' : 'กลับหน้าผู้ป่วย'}
-          </button>
-          
+          <div className="flex items-center justify-between flex-wrap gap-2 mb-2">
+            <button onClick={handleBack} className="flex items-center gap-2 text-gray-600 hover:text-gray-800">
+              <ArrowLeft className="w-4 h-4" />
+              {fromParam === 'care-pathway' ? 'กลับ Care Pathway' : 'กลับหน้าผู้รับบริการ'}
+            </button>
+            <button onClick={handleGoHistory} className="flex items-center gap-2 px-3 py-1.5 bg-white border border-purple-300 text-purple-700 rounded-lg text-sm hover:bg-purple-50">
+              <FileText className="w-4 h-4" /> ดูประวัติเป้าหมาย
+            </button>
+          </div>
           <div className="flex items-center justify-between flex-wrap gap-4">
             <div>
-              <h1 className="text-3xl font-bold text-gray-800 mb-2">📋 ประวัติเป้าหมาย</h1>
-              <p className="text-gray-600">
-                ผู้ป่วย: {patient?.first_name} {patient?.last_name} | 
-                HN: {patient?.hospital_number} | 
-                PAM Level: {patient?.pam_level || 'L1'}
-              </p>
+              <h1 className="text-2xl font-bold text-gray-800 mb-1">🎯 ตั้งเป้าหมายผู้รับบริการ</h1>
+              <p className="text-gray-600">กำหนดและจัดการเป้าหมายผู้รับบริการ</p>
             </div>
-            {/* ✅ แสดงข้อมูลผู้ใช้และโรงพยาบาล */}
-            <div className="flex items-center gap-3">
-              {user && (
-                <div className="text-right bg-gradient-to-l from-blue-50 to-indigo-50 px-4 py-3 rounded-xl border border-blue-200">
-                  <div className="flex items-center gap-2 mb-2">
-                    <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center">
-                      <UserCheck className="w-4 h-4 text-blue-600" />
+            <div className="flex items-center gap-4">
+              <div className="text-right bg-gradient-to-l from-blue-50 to-indigo-50 px-4 py-3 rounded-xl border border-blue-200">
+                <div className="flex items-center gap-2 mb-2">
+                  <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">
+                    <UserCheck className="w-5 h-5 text-blue-600" />
+                  </div>
+                  <div>
+                    <p className="font-semibold text-gray-800">{user?.full_name_th || 'ผู้ดูแลระบบ'}</p>
+                    <p className="text-xs text-gray-500">
+                      {user?.role === 'admin' ? '👑 ผู้ดูแลระบบ' : user?.role === 'doctor' ? '👨‍⚕️ แพทย์' : '👩‍💼 เจ้าหน้าที่'}
+                    </p>
+                  </div>
+                </div>
+                {userHospital ? (
+                  <div className="border-t border-blue-200 pt-2 mt-2">
+                    <div className="flex items-center gap-1 mb-1">
+                      <Hospital className="w-3 h-3 text-blue-600" />
+                      <span className="text-xs text-gray-600 font-medium">{userHospital.name}</span>
                     </div>
-                    <div>
-                      <p className="font-semibold text-gray-800 text-sm">{user?.full_name_th || 'ผู้ดูแลระบบ'}</p>
-                      <p className="text-xs text-gray-500">
-                        {user?.role === 'admin' ? '👑 ผู้ดูแลระบบ' : user?.role === 'doctor' ? '👨‍⚕️ แพทย์' : '👩‍💼 เจ้าหน้าที่'}
-                      </p>
+                    <div className="flex items-center gap-2">
+                      {userHospital.type === 'main' ? (
+                        <span className="px-2 py-1 bg-blue-100 text-blue-700 rounded text-xs font-semibold">🏥 แม่ข่าย</span>
+                      ) : (
+                        <span className="px-2 py-1 bg-green-100 text-green-700 rounded text-xs font-semibold">🏥 ลูกข่าย</span>
+                      )}
                     </div>
                   </div>
-                  {patient?.hospitals && (
-                    <div className="border-t border-blue-200 pt-2 mt-2">
-                      <div className="flex items-center gap-1">
-                        <Hospital className="w-3 h-3 text-blue-600" />
-                        <span className="text-xs text-gray-600 font-medium">{patient.hospitals.name}</span>
-                        {patient.hospitals.type === 'main' ? (
-                          <span className="ml-2 px-1.5 py-0.5 bg-blue-100 text-blue-700 rounded text-xs">🏥 แม่ข่าย</span>
-                        ) : (
-                          <span className="ml-2 px-1.5 py-0.5 bg-green-100 text-green-700 rounded text-xs">🏥 ลูกข่าย</span>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-              <button
-                onClick={handleLogout}
-                className="flex items-center gap-2 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-all"
-              >
+                ) : (
+                  <p className="text-xs text-gray-400 mt-2">ไม่สังกัดโรงพยาบาล</p>
+                )}
+              </div>
+              <button onClick={handleLogout} className="flex items-center gap-2 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600">
                 <LogOut className="w-4 h-4" /> ออกจากระบบ
               </button>
             </div>
@@ -374,313 +538,300 @@ export default function PatientGoalsPage() {
 
       {/* Main Content */}
       <div className="max-w-7xl mx-auto px-4 py-8">
-        {/* Summary Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-          <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 bg-blue-100 rounded-full flex items-center justify-center">
-                <Target className="w-6 h-6 text-blue-600" />
+        {/* Patient Info */}
+        <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-6">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex-1">
+              <p className="text-sm text-blue-800">
+                <strong>ผู้รับบริการ:</strong> {patientData.hospital_number} - {patientData.first_name} {patientData.last_name}
+              </p>
+              <p className="text-sm text-blue-800 mt-1">
+                <strong>ระดับความพร้อม:</strong>{' '}
+                <span className={`px-2 py-0.5 rounded-full font-semibold ${readinessBadgeClass(patientPamLevel)}`}>
+                  {readinessFullText(patientPamLevel)}
+                </span>
+                {' '}| <strong>จำนวนเป้าหมาย:</strong> {goals.length} กิจกรรม
+                {patientPamLevel === 'L2' && ' (กฎทอง 5 ข้อ - เริ่มต้น 3 วัน/สัปดาห์)'}
+                {patientPamLevel === 'L3' && ' (กฎทอง 5 ข้อ - เริ่มต้น 4 วัน/สัปดาห์)'}
+                {patientPamLevel === 'L4' && ' (แชมป์เปี้ยน 8 กิจกรรม - เริ่มต้น 5 วัน/สัปดาห์)'}
+              </p>
+              <div className="mt-2 flex items-center gap-4">
+                <div className="flex items-center gap-1 text-xs text-blue-600">
+                  <History className="w-3 h-3" />
+                  <span>รอบที่: <strong>{currentRound}</strong></span>
+                </div>
+                {lastRecordedDate && (
+                  <div className="flex items-center gap-1 text-xs text-blue-600">
+                    <Calendar className="w-3 h-3" />
+                    <span>บันทึกครั้งล่าสุด: <strong>{formatDate(lastRecordedDate)}</strong></span>
+                  </div>
+                )}
+                {isSameDay && (
+                  <span className="text-xs bg-yellow-100 text-yellow-800 px-2 py-1 rounded-full">⚠️ บันทึกวันนี้แล้ว</span>
+                )}
               </div>
-              <div>
-                <p className="text-sm text-gray-500">เป้าหมายทั้งหมด</p>
-                <p className="text-2xl font-bold text-gray-800">{stats.total}</p>
-              </div>
+              <p className="text-xs text-blue-600 mt-1">
+                💡 ปรับเปลี่ยนจำนวนวัน/สัปดาห์ แล้วกด "บันทึกเป้าหมายรอบใหม่" เพื่อบันทึกเป็นรอบใหม่
+              </p>
             </div>
-          </div>
-          <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 bg-green-100 rounded-full flex items-center justify-center">
-                <CheckCircle className="w-6 h-6 text-green-600" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">สำเร็จ</p>
-                <p className="text-2xl font-bold text-gray-800">{stats.completed}</p>
-              </div>
-            </div>
-          </div>
-          <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 bg-orange-100 rounded-full flex items-center justify-center">
-                <Clock className="w-6 h-6 text-orange-600" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">กำลังดำเนินการ</p>
-                <p className="text-2xl font-bold text-gray-800">{stats.active}</p>
-              </div>
-            </div>
-          </div>
-          <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 bg-purple-100 rounded-full flex items-center justify-center">
-                <Award className="w-6 h-6 text-purple-600" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">ความคืบหน้า</p>
-                <p className="text-2xl font-bold text-gray-800">{stats.progress}%</p>
-              </div>
-            </div>
+            {goals.length === 0 && (
+              <button onClick={handleCreateDefaultGoals} disabled={saving}
+                className="shrink-0 px-4 py-2 bg-green-500 text-white text-sm font-semibold rounded-lg hover:bg-green-600 transition-colors disabled:opacity-50">
+                🎯 สร้างเป้าหมาย
+              </button>
+            )}
           </div>
         </div>
 
-        {/* GOALS TAB */}
-        {viewMode === 'goals' && (
-          <>
-            {/* Round Selector */}
-            <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200 mb-6">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
-                  <Archive className="w-6 h-6 text-blue-600" /> เลือกรอบเป้าหมาย
-                </h2>
-                <p className="text-sm text-gray-500">ทั้งหมด {goalRounds} รอบ</p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {Array.from({ length: goalRounds }, (_, i) => i + 1).map((round) => (
-                  <button
-                    key={round}
-                    onClick={() => handleRoundChange(round)}
-                    className={`px-4 py-2 rounded-lg font-medium transition-all ${
-                      selectedRound === round ? 'bg-blue-500 text-white shadow-lg' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                    }`}
-                  >
-                    รอบที่ {round}
-                  </button>
-                ))}
-              </div>
-            </div>
+        {/* Long-term Goals */}
+        <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
+          <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
+            <Trophy className="w-5 h-5 text-purple-600" />
+            เป้าหมายหลัก 4 ประการ (Core Performance Goals)
+            <span className="text-sm font-normal text-gray-500 ml-2">- เลือก 1 ข้อที่เป็นเป้าหมายหลักของผู้รับบริการ</span>
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {LONG_TERM_GOALS.map((goal) => {
+              const isSelected = primaryGoal === goal.code;
+              return (
+                <label key={goal.code}
+                  className={`relative flex flex-col p-4 rounded-xl border-2 cursor-pointer transition-all ${isSelected
+                    ? 'border-purple-500 bg-purple-50 shadow-md'
+                    : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'}`}>
+                  <div className="flex items-start gap-3">
+                    <div className="mt-1">
+                      {isSelected ? <CheckCircle2 className="w-6 h-6 text-purple-600" /> : <Circle className="w-6 h-6 text-gray-400" />}
+                    </div>
+                    <div className="flex-1">
+                      <p className={`font-bold mb-1 ${isSelected ? 'text-purple-900' : 'text-gray-800'}`}>{goal.name_th}</p>
+                      <p className={`text-sm ${isSelected ? 'text-purple-700' : 'text-gray-600'}`}>{goal.description}</p>
+                    </div>
+                  </div>
+                  <input type="radio" name="primaryGoal" value={goal.code} checked={isSelected}
+                    onChange={(e) => handlePrimaryGoalChange(e.target.value)}
+                    disabled={savingPrimaryGoal} className="hidden" />
+                </label>
+              );
+            })}
+          </div>
+          <div className="mt-4 pt-4 border-t border-gray-200">
+            <label className="block text-sm font-semibold text-gray-700 mb-2">📝 เป้าหมาย(หลัก) - หมายเหตุเพิ่มเติม</label>
+            <textarea value={primaryGoalNote} onChange={(e) => setPrimaryGoalNote(e.target.value)}
+              placeholder="กรอกหมายเหตุหรือคำแนะนำสำหรับเป้าหมายหลัก..."
+              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 resize-none" rows={3} />
+            <p className="text-xs text-gray-500 mt-1">💡 หมายเหตุนี้จะถูกบันทึกกับเป้าหมายหลักของผู้รับบริการ</p>
+          </div>
+          {savingPrimaryGoal && <p className="text-sm text-gray-500 mt-3 text-center">กำลังบันทึก...</p>}
+        </div>
 
-            {/* Goals List */}
-            <div className="bg-white rounded-xl shadow-lg border border-gray-200 overflow-hidden">
-              <div className="p-6 border-b border-gray-200">
-                <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
-                  <Target className="w-6 h-6 text-blue-600" /> เป้าหมายรอบที่ {selectedRound}
-                </h2>
-                {patient?.pam_level && (
-                  <p className="text-sm text-gray-500 mt-1">
-                    {patient.pam_level === 'L2' || patient.pam_level === 'L3' 
-                      ? '📋 กฎทอง 5 ข้อ - 5 วัน/สัปดาห์' 
-                      : patient.pam_level === 'L4'
-                        ? '🏆 แชมป์ 8 กิจกรรม - 5 วัน/สัปดาห์'
-                        : '⚠️ ระดับ L1 - ยังไม่สร้างเป้าหมาย'}
-                  </p>
-                )}
-              </div>
-              {groupedGoals.length === 0 ? (
-                <div className="text-center py-12">
-                  <Target className="w-16 h-16 mx-auto mb-4 text-gray-300" />
-                  <p className="text-gray-500 mb-4">ยังไม่มีเป้าหมายในรอบนี้</p>
-                  {patient?.pam_level && patient.pam_level !== 'L1' && (
-                    <button
-                      onClick={handleCreateDefaultGoals}
-                      disabled={creatingGoals}
-                      className="mt-2 px-6 py-3 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-all disabled:opacity-50"
-                    >
-                      {creatingGoals ? 'กำลังสร้าง...' : 'สร้างเป้าหมายอัตโนมัติ'}
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="divide-y divide-gray-200">
-                  {groupedGoals.map(({ goal, completedCount, notCompletedCount, records: goalRecords, percentage }) => {
-                    const goalKey = goal.activity_id || goal.id;
-                    const isExpanded = expandedGoals.has(goalKey);
-                    return (
-                      <div key={goalKey} className="p-6">
-                        <div 
-                          className="flex items-center justify-between cursor-pointer hover:bg-gray-50 p-3 rounded-lg transition-colors"
-                          onClick={() => toggleGoalExpansion(goalKey)}
-                        >
-                          <div className="flex items-center gap-3 flex-1">
-                            <span className="text-3xl">{getGoalIcon(goal.goal_name)}</span>
-                            <div className="flex-1">
-                              <h3 className="text-lg font-bold text-gray-800">{goal.goal_name_th || goal.goal_name}</h3>
-                              <p className="text-sm text-gray-500">{goal.activities?.activity_name_th || goal.description_th || '-'}</p>
-                              {goal.target_days && (
-                                <p className="text-xs text-blue-600 mt-1 font-medium">📅 เป้าหมาย: {goal.target_days} วัน/สัปดาห์</p>
-                              )}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-4">
-                            <div className="text-right">
-                              <div className="flex items-center gap-2 mb-1">
-                                <CheckCircle className="w-4 h-4 text-green-600" />
-                                <span className="text-sm font-bold text-green-600">{completedCount}</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <span className="text-sm font-bold text-red-600">{notCompletedCount}</span>
-                              </div>
-                            </div>
-                            <div className={`w-12 h-12 rounded-full flex items-center justify-center ${
-                              percentage >= 80 ? 'bg-green-100' : percentage >= 50 ? 'bg-yellow-100' : 'bg-red-100'
-                            }`}>
-                              <span className={`text-sm font-bold ${
-                                percentage >= 80 ? 'text-green-600' : percentage >= 50 ? 'text-yellow-600' : 'text-red-600'
-                              }`}>{percentage}%</span>
-                            </div>
-                            {isExpanded ? <ChevronUp className="w-5 h-5 text-gray-400" /> : <ChevronDown className="w-5 h-5 text-gray-400" />}
+        {/* Food Activities */}
+        {foodActivities.length > 0 && (
+          <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
+            <h2 className="text-xl font-bold text-gray-800 mb-4">🍚 เป้าหมายรายสัปดาห์ - อาหาร</h2>
+            <div className="space-y-4">
+              {foodActivities.map((activity) => {
+                const t = applyText(activity);
+                const defaultDays = DEFAULT_DAYS_BY_LEVEL[patientPamLevel] || 5;
+                const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
+                const currentDays = editedGoals[activity.activity_code]?.target_days || existingGoal?.target_days || defaultDays;
+                const isCarb = activity.activity_code === 'carb_control' || activity.activity_code === 'reduce_rice';
+                return (
+                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
+                    <div className="flex-1">
+                      <p className="font-semibold text-gray-800">{t.name}</p>
+                      {t.desc && <p className="text-sm text-gray-500 mt-1">{t.desc}</p>}
+                    </div>
+                    <div className="flex items-center gap-4">
+                      {isCarb && (
+                        <div>
+                          <label className="block text-xs text-gray-500 mb-1">{t.targetLabel}</label>
+                          <div className="flex items-center gap-1">
+                            <input type="number" step="0.1"
+                              value={editedGoals[activity.activity_code]?.target_value || existingGoal?.target_value?.toString() || activity.target_value || ''}
+                              onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_value', e.target.value)}
+                              className="px-3 py-2 border border-gray-300 rounded-lg text-sm w-24" />
+                            <span className="text-xs text-gray-500">{t.targetUnit}</span>
                           </div>
                         </div>
-                        {isExpanded && (
-                          <div className="mt-4 ml-12 space-y-4">
-                            {completedCount > 0 && (
-                              <div className="bg-green-50 rounded-lg p-4 border border-green-200">
-                                <div className="flex items-center gap-2 mb-3">
-                                  <CheckCircle className="w-5 h-5 text-green-600" />
-                                  <h4 className="font-bold text-green-800">ทำได้ {completedCount} ครั้ง</h4>
-                                </div>
-                                <div className="space-y-2">
-                                  {goalRecords.filter(r => r.isCompleted).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).map((record, index) => (
-                                    <div key={index} className="flex items-center gap-3 text-sm">
-                                      <CheckCircle className="w-4 h-4 text-green-600 flex-shrink-0" />
-                                      <span className="text-green-800">{new Date(record.date).toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' })}</span>
-                                      {record.notes && <span className="text-green-600 text-xs">({record.notes})</span>}
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-                            {notCompletedCount > 0 && (
-                              <div className="bg-red-50 rounded-lg p-4 border border-red-200">
-                                <div className="flex items-center gap-2 mb-3">
-                                  <span className="w-5 h-5 text-red-600">❌</span>
-                                  <h4 className="font-bold text-red-800">ไม่ได้ {notCompletedCount} ครั้ง</h4>
-                                </div>
-                                <div className="space-y-2">
-                                  {goalRecords.filter(r => !r.isCompleted).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).map((record, index) => (
-                                    <div key={index} className="flex items-center gap-3 text-sm">
-                                      <span className="text-red-600">❌</span>
-                                      <span className="text-red-800">{new Date(record.date).toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' })}</span>
-                                      {record.notes && <span className="text-red-600 text-xs">({record.notes})</span>}
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-                            {goalRecords.length === 0 && (
-                              <div className="bg-gray-50 rounded-lg p-4 border border-gray-200 text-center">
-                                <Clock className="w-8 h-8 mx-auto mb-2 text-gray-400" />
-                                <p className="text-gray-500">ยังไม่มีบันทึก</p>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </>
-        )}
-
-        {/* WEEKLY TAB */}
-        {viewMode === 'weekly' && (
-          <div className="bg-white rounded-xl shadow-lg border border-gray-200 overflow-hidden">
-            <div className="p-6 border-b border-gray-200">
-              <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
-                <TrendingUp className="w-6 h-6 text-blue-600" /> บันทึกประจำวัน (7 วันล่าสุด)
-              </h2>
-              <p className="text-sm text-gray-500 mt-1">แสดงการบันทึกกิจกรรมแต่ละวันจากมือถือผู้ป่วย</p>
-            </div>
-            <div className="p-6">
-              <div className="grid grid-cols-7 gap-2 mb-6">
-                {weeklyData.map((day) => (
-                  <div key={day.date} className={`p-4 rounded-xl border-2 text-center ${
-                    day.completed >= day.total && day.total > 0 ? 'bg-green-50 border-green-500' :
-                    day.completed > 0 ? 'bg-blue-50 border-blue-500' : 'bg-gray-50 border-gray-200'
-                  }`}>
-                    <p className="text-xs text-gray-500 mb-1">{day.dayName}</p>
-                    <p className="text-lg font-bold text-gray-800">{day.dayNumber}</p>
-                    <div className="mt-2">
-                      {day.total > 0 ? (
-                        <>
-                          <p className="text-2xl font-bold text-green-600">{day.completed}</p>
-                          <p className="text-xs text-gray-500">/ {day.total} กิจกรรม</p>
-                        </>
-                      ) : (
-                        <p className="text-sm text-gray-400">ไม่มีข้อมูล</p>
                       )}
+                      {activity.activity_code === 'protein_intake' && (
+                        <div>
+                          <label className="block text-xs text-gray-500 mb-1">{t.targetLabel}</label>
+                          <input type="number" step="0.5"
+                            value={editedGoals[activity.activity_code]?.target_value || existingGoal?.target_value?.toString() || activity.target_value || ''}
+                            onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_value', e.target.value)}
+                            className="px-3 py-2 border border-gray-300 rounded-lg text-sm w-24" />
+                        </div>
+                      )}
+                      {activity.activity_code === 'water_intake' && (
+                        <div>
+                          <label className="block text-xs text-gray-500 mb-1">{t.targetLabel}</label>
+                          <input type="number" step="1"
+                            value={editedGoals[activity.activity_code]?.target_value || existingGoal?.target_value?.toString() || activity.target_value || ''}
+                            onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_value', e.target.value)}
+                            className="px-3 py-2 border border-gray-300 rounded-lg text-sm w-24" />
+                        </div>
+                      )}
+                      <div>
+                        <label className="block text-xs text-gray-500 mb-1">วัน/สัปดาห์</label>
+                        <select value={currentDays}
+                          onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
+                          className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                          {[1, 2, 3, 4, 5, 6, 7].map(day => <option key={day} value={day}>{day} วัน</option>)}
+                        </select>
+                      </div>
                     </div>
                   </div>
-                ))}
-              </div>
-              <div className="space-y-4">
-                <h3 className="font-bold text-gray-800 mb-4">📊 รายละเอียดกิจกรรมแต่ละวัน</h3>
-                {groupedGoals.map(({ goal }) => (
-                  <div key={goal.activity_id || goal.id} className="border border-gray-200 rounded-lg p-4">
-                    <div className="flex items-center gap-3 mb-3">
-                      <span className="text-2xl">{getGoalIcon(goal.goal_name)}</span>
-                      <h4 className="font-bold text-gray-800">{goal.goal_name_th || goal.goal_name}</h4>
-                    </div>
-                    <div className="grid grid-cols-7 gap-2">
-                      {weeklyData.map((day) => {
-                        const activityRecords = day.records.filter(r => r.activity_id === goal.activity_id);
-                        const isCompleted = activityRecords.some(r => r.is_completed);
-                        return (
-                          <div key={day.date} className={`p-2 rounded-lg text-center ${
-                            isCompleted ? 'bg-green-500 text-white' :
-                            activityRecords.length > 0 ? 'bg-yellow-500 text-white' : 'bg-gray-200 text-gray-400'
-                          }`}>
-                            {isCompleted ? <CheckCircle className="w-5 h-5 mx-auto" /> :
-                             activityRecords.length > 0 ? <Clock className="w-5 h-5 mx-auto" /> :
-                             <span className="text-xs">-</span>}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
+                );
+              })}
             </div>
           </div>
         )}
 
-        {/* CALENDAR TAB */}
-        {viewMode === 'calendar' && (
-          <div className="bg-white rounded-xl shadow-lg border border-gray-200 overflow-hidden">
-            <div className="p-6 border-b border-gray-200">
-              <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
-                <Calendar className="w-6 h-6 text-blue-600" /> ปฏิทินการบันทึก (30 วัน)
-              </h2>
-              <p className="text-sm text-gray-500 mt-1">สีเขียวเข้ม = บันทึกครบ, สีอ่อน = บันทึกบางส่วน, สีเทา = ไม่ได้บันทึก</p>
-            </div>
-            <div className="p-6">
-              <div className="grid grid-cols-7 gap-2 mb-6">
-                {['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'].map((day) => (
-                  <div key={day} className="text-center font-bold text-gray-600 py-2">{day}</div>
-                ))}
-                {calendarData.map((day) => (
-                  <div
-                    key={day.date}
-                    className={`aspect-square rounded-lg p-2 flex flex-col items-center justify-center ${day.color} transition-all hover:scale-110 cursor-pointer`}
-                    title={`${day.date}: ${day.completedCount}/${day.totalCount} กิจกรรม`}
-                  >
-                    <span className="text-xs font-bold text-gray-800">{day.dayNumber}</span>
-                    {day.completedCount > 0 && <span className="text-xs text-white mt-1">{day.completedCount}</span>}
+        {/* Exercise Activities */}
+        {exerciseActivities.length > 0 && (
+          <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
+            <h2 className="text-xl font-bold text-gray-800 mb-4">🧘 เป้าหมายรายสัปดาห์ - ออกกำลังกาย</h2>
+            <div className="space-y-4">
+              {exerciseActivities.map((activity) => {
+                const t = applyText(activity);
+                const defaultDays = DEFAULT_DAYS_BY_LEVEL[patientPamLevel] || 5;
+                const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
+                const currentDays = editedGoals[activity.activity_code]?.target_days || existingGoal?.target_days || defaultDays;
+                return (
+                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
+                    <div className="flex-1">
+                      <p className="font-semibold text-gray-800">{t.name}</p>
+                      {t.desc && <p className="text-sm text-gray-500 mt-1">{t.desc}</p>}
+                    </div>
+                    <div className="flex items-center gap-4">
+                      <div>
+                        <label className="block text-xs text-gray-500 mb-1">นาที/วัน</label>
+                        <input type="number" min="5" max="120" step="5"
+                          value={editedGoals[activity.activity_code]?.target_value || existingGoal?.target_value?.toString() || activity.target_value || '10'}
+                          onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_value', e.target.value)}
+                          className="px-3 py-2 border border-gray-300 rounded-lg text-sm w-24" />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-gray-500 mb-1">วัน/สัปดาห์</label>
+                        <select value={currentDays}
+                          onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
+                          className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                          {[1, 2, 3, 4, 5, 6, 7].map(day => <option key={day} value={day}>{day} วัน</option>)}
+                        </select>
+                      </div>
+                    </div>
                   </div>
-                ))}
-              </div>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="bg-green-50 rounded-xl p-4 border border-green-200">
-                  <p className="text-sm text-green-600 mb-1">วันที่บันทึกครบ</p>
-                  <p className="text-2xl font-bold text-green-700">{calendarData.filter(d => d.percentage >= 80).length} วัน</p>
-                </div>
-                <div className="bg-blue-50 rounded-xl p-4 border border-blue-200">
-                  <p className="text-sm text-blue-600 mb-1">วันที่บันทึกบางส่วน</p>
-                  <p className="text-2xl font-bold text-blue-700">{calendarData.filter(d => d.percentage >= 20 && d.percentage < 80).length} วัน</p>
-                </div>
-                <div className="bg-gray-50 rounded-xl p-4 border border-gray-200">
-                  <p className="text-sm text-gray-600 mb-1">วันที่ไม่ได้บันทึก</p>
-                  <p className="text-2xl font-bold text-gray-700">{calendarData.filter(d => d.percentage < 20).length} วัน</p>
-                </div>
-                <div className="bg-purple-50 rounded-xl p-4 border border-purple-200">
-                  <p className="text-sm text-purple-600 mb-1">ความสม่ำเสมอ</p>
-                  <p className="text-2xl font-bold text-purple-700">{Math.round((calendarData.filter(d => d.percentage >= 20).length / 30) * 100)}%</p>
-                </div>
-              </div>
+                );
+              })}
             </div>
           </div>
         )}
+
+        {/* Measurement Activities */}
+        {measurementActivities.length > 0 && (
+          <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
+            <h2 className="text-xl font-bold text-gray-800 mb-4">📊 เป้าหมายรายสัปดาห์ - วัดและบันทึก</h2>
+            <div className="space-y-4">
+              {measurementActivities.map((activity) => {
+                const t = applyText(activity);
+                const defaultDays = DEFAULT_DAYS_BY_LEVEL[patientPamLevel] || 5;
+                const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
+                const currentDays = editedGoals[activity.activity_code]?.target_days || existingGoal?.target_days || defaultDays;
+                return (
+                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
+                    <div className="flex-1">
+                      <p className="font-semibold text-gray-800">{t.name}</p>
+                      {t.desc && <p className="text-sm text-gray-500 mt-1">{t.desc}</p>}
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-500 mb-1">วัน/สัปดาห์</label>
+                      <select value={currentDays}
+                        onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
+                        className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                        {[1, 2, 3, 4, 5, 6, 7].map(day => <option key={day} value={day}>{day} วัน</option>)}
+                      </select>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Rest Activities (L4 only) */}
+        {patientPamLevel === 'L4' && restActivities.length > 0 && (
+          <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
+            <h2 className="text-xl font-bold text-gray-800 mb-4">🌙 เป้าหมายรายสัปดาห์ - พักผ่อน</h2>
+            <div className="space-y-4">
+              {restActivities.map((activity) => {
+                const t = applyText(activity);
+                const defaultDays = DEFAULT_DAYS_BY_LEVEL[patientPamLevel] || 5;
+                const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
+                const currentDays = editedGoals[activity.activity_code]?.target_days || existingGoal?.target_days || defaultDays;
+                return (
+                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
+                    <div className="flex-1">
+                      <p className="font-semibold text-gray-800">{t.name}</p>
+                      {t.desc && <p className="text-sm text-gray-500 mt-1">{t.desc}</p>}
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-500 mb-1">วัน/สัปดาห์</label>
+                      <select value={currentDays}
+                        onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
+                        className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                        {[1, 2, 3, 4, 5, 6, 7].map(day => <option key={day} value={day}>{day} วัน</option>)}
+                      </select>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Weekly Note */}
+        <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
+          <h2 className="text-lg font-bold text-gray-800 mb-4">📝 หมายเหตุ(สัปดาห์) - คำแนะนำเพิ่มเติม</h2>
+          <textarea value={weeklyNote} onChange={(e) => setWeeklyNote(e.target.value)}
+            placeholder="กรอกหมายเหตุหรือคำแนะนำสำหรับเป้าหมายรายสัปดาห์ทั้งหมด..."
+            className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 resize-none" rows={4} />
+        </div>
+
+        {/* Save Button */}
+        {goals.length > 0 && (
+          <div className="flex gap-4 mb-6">
+            <button onClick={handleSaveNewRound} disabled={saving || activities.length === 0}
+              className="flex-1 bg-gradient-to-r from-green-500 to-emerald-600 text-white font-bold py-4 rounded-xl hover:from-green-600 hover:to-emerald-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2">
+              {saving ? (
+                <><div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div> กำลังบันทึก...</>
+              ) : (
+                <><Save className="w-5 h-5" /> {isSameDay ? `บันทึกทับรอบที่ ${currentRound} (วันเดิม)` : `บันทึกเป้าหมายรอบที่ ${currentRound + 1}`}</>
+              )}
+            </button>
+          </div>
+        )}
+
+        {/* ปุ่มกลับ Care Pathway ท้ายหน้า */}
+        <div className="bg-white rounded-xl shadow-sm p-6 border text-center">
+          <button onClick={() => router.push(`/admin/patients/${patientId}/care-pathway`)}
+            className="inline-flex items-center gap-2 px-6 py-3 bg-indigo-500 text-white rounded-lg hover:bg-indigo-600 font-semibold">
+            <Route className="w-5 h-5" /> กลับ Care Pathway
+          </button>
+        </div>
       </div>
     </div>
+  );
+}
+
+export default function PatientGoalsPage() {
+  return (
+    <Suspense fallback={
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
+      </div>
+    }>
+      <PatientGoalsContent />
+    </Suspense>
   );
 }
