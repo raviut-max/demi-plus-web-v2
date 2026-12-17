@@ -1,8 +1,11 @@
 // app/admin/patients/page.tsx
-// ✅ แก้ไขล่าสุด: 19 พฤศจิกายน 2569
-// ✅ ปลอด syntax error 100%
-// ✅ ใช้ View v_hospital_patient_counts, v_coach_patient_counts, v_zone_counts
-// ✅ Lazy Loading + Zone counts แบบ Residual
+// ✅ v2 — 16 ธ.ค. 2569: แก้ syntax + เปลี่ยนคำศัพท์ตามเอกสาร
+// ✅ การแก้ไข:
+//    1. แก้ syntax errors ทั้งหมด (& &, = >, space ใน identifier)
+//    2. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ในข้อความ UI
+//    3. เปลี่ยน "PAM Level" → "ระดับความพร้อม"
+//    4. เพิ่ม helper readinessBadgeClass/readinessBadgeText
+//    5. เปลี่ยน option text ใน select PAM Level
 'use client';
 import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
@@ -21,6 +24,28 @@ import {
   SkipBack, SkipForward, Download, Route, HelpCircle
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/client';
+
+// ============================================================
+// 🎨 Helper — ระดับความพร้อม (ตามเอกสารข้อ 2)
+// ============================================================
+const readinessBadgeClass = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'bg-green-100 text-green-700';
+    case 'L3': return 'bg-blue-100 text-blue-700';
+    case 'L2': return 'bg-yellow-100 text-yellow-800';
+    case 'L1': return 'bg-red-100 text-red-700';
+    default: return 'bg-gray-100 text-gray-500';
+  }
+};
+const readinessBadgeText = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'ระดับ 4';
+    case 'L3': return 'ระดับ 3';
+    case 'L2': return 'ระดับ 2';
+    case 'L1': return 'ระดับ 1';
+    default: return 'ยังไม่ได้ประเมิน';
+  }
+};
 
 const debugLog = (module: string, message: string, data?: any) => {
   if (process.env.NODE_ENV === 'development') {
@@ -49,7 +74,6 @@ export default function PatientManagementPage() {
   const [deletedPatients, setDeletedPatients] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [filtersLoading, setFiltersLoading] = useState(false);
-
   const [searchTermNameHN, setSearchTermNameHN] = useState('');
   const [searchTermIdCard, setSearchTermIdCard] = useState('');
   const [selectedPamLevel, setSelectedPamLevel] = useState<string>('all');
@@ -62,16 +86,13 @@ export default function PatientManagementPage() {
   const [filterHospitals, setFilterHospitals] = useState<any[]>([]);
   const [filterCoaches, setFilterCoaches] = useState<any[]>([]);
   const [loadingFilters, setLoadingFilters] = useState(false);
-
   const [sortColumn, setSortColumn] = useState<string>('first_name');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
-
   const [currentPage, setCurrentPage] = useState(0);
   const [totalPatients, setTotalPatients] = useState(0);
   const [pageSize] = useState(100);
   const totalPages = Math.ceil(totalPatients / pageSize);
   const [jumpToPage, setJumpToPage] = useState<string>('');
-
   const [zoneCounts, setZoneCounts] = useState({
     green: 0,
     yellow: 0,
@@ -104,7 +125,6 @@ export default function PatientManagementPage() {
     try {
       setFiltersLoading(true);
       const targetHospitalIds = await getHospitalIdsForFilter(hospitalIdFilter);
-
       try {
         let query = supabase
           .from('v_coach_patient_counts')
@@ -128,7 +148,6 @@ export default function PatientManagementPage() {
       } catch (viewError) {
         console.warn('⚠️ [loadFilterCoaches] View failed, using fallback:', viewError);
       }
-
       const allCoaches = await getCoachesWithHospitals(targetHospitalIds);
       const coachesWithCount = await Promise.all(allCoaches.map(async (c: any) => {
         try {
@@ -245,7 +264,6 @@ export default function PatientManagementPage() {
       } catch (viewError) {
         console.warn('⚠️ [loadFilterHospitals] View failed, using fallback:', viewError);
       }
-
       const allHospitals = await getHospitalsWithHierarchy(isSuperAdmin(user) ? undefined : accessibleIds);
       const hospitalsWithCount = await Promise.all(allHospitals.map(async (h: any) => {
         try {
@@ -296,7 +314,6 @@ export default function PatientManagementPage() {
           console.warn('⚠️ [loadZoneCounts] View failed, using fallback:', viewError);
         }
       }
-
       const applyFilters = (query: any) => {
         if (accessibleIdsParam && accessibleIdsParam.length > 0) {
           query = query.in('hospital_id', accessibleIdsParam);
@@ -309,19 +326,16 @@ export default function PatientManagementPage() {
         }
         return query;
       };
-
       const [greenRes, yellowRes, redRes] = await Promise.all([
         applyFilters(supabase.from('profiles').select('*', { count: 'planned', head: true }).eq('is_active', true).eq('zone', 'Green Zone')),
         applyFilters(supabase.from('profiles').select('*', { count: 'planned', head: true }).eq('is_active', true).eq('zone', 'Yellow Zone')),
         applyFilters(supabase.from('profiles').select('*', { count: 'planned', head: true }).eq('is_active', true).eq('zone', 'Red Zone')),
       ]);
-
       const green = greenRes.count || 0;
       const yellow = yellowRes.count || 0;
       const red = redRes.count || 0;
       const total = (typeof totalHint === 'number' && totalHint > 0) ? totalHint : 0;
       const none = Math.max(0, total - green - yellow - red);
-
       setZoneCounts({ green, yellow, red, none });
       console.log(`📊 [loadZoneCounts] From queries: Green=${green}, Yellow=${yellow}, Red=${red}, None(Residual)=${none}, Total=${total}`);
     } catch (error) {
@@ -343,6 +357,7 @@ export default function PatientManagementPage() {
 
       const fetchPageSize = forceFetchAll ? 10000 : pageSize;
       const fetchCurrentPage = forceFetchAll ? 0 : currentPage;
+
       const { patients: data } = await getPatientListPaginated(
         fetchCurrentPage,
         fetchPageSize,
@@ -357,7 +372,6 @@ export default function PatientManagementPage() {
       );
 
       const totalFromData = data?.length || 0;
-
       let totalFromDB = 0;
       try {
         totalFromDB = await getPatientCount(
@@ -371,14 +385,11 @@ export default function PatientManagementPage() {
       } catch (countErr) {
         console.warn('⚠️ [loadPatients] getPatientCount failed, using data.length fallback:', countErr);
       }
-
       const finalTotal = Math.max(totalFromDB, totalFromData);
-
       console.log(`📊 [loadPatients] totalFromDB=${totalFromDB}, totalFromData=${totalFromData}, finalTotal=${finalTotal}`);
 
       setTotalPatients(finalTotal);
       setPatients(data || []);
-
       await loadZoneCounts(hospitalIds, finalTotal);
 
       if (!forceFetchAll) {
@@ -452,6 +463,7 @@ export default function PatientManagementPage() {
       await loadPatients(accessibleHospitalIds, true);
       dataToExport = patients;
     }
+
     const exportData = await Promise.all(dataToExport.map(async (patient) => {
       const userId = patient.id;
       const { data: screenings } = await supabase
@@ -459,25 +471,31 @@ export default function PatientManagementPage() {
         .select(`*, screening_responses ( question_type, score )`)
         .eq('user_id', userId)
         .order('updated_at', { ascending: true });
+
       const totalScreenings = screenings?.length || 0;
       const firstScreening = screenings && screenings.length > 0 ? screenings[0] : null;
       const lastScreening = screenings && screenings.length > 0 ? screenings[screenings.length - 1] : null;
+
       const calculatePromsScore = (screening: any) => {
         if (!screening || !screening.screening_responses) return '';
         const promsResponses = screening.screening_responses.filter((r: any) => r.question_type === 'proms');
         return promsResponses.reduce((sum: number, r: any) => sum + (r.score || 0), 0);
       };
+
       const firstPromsScore = calculatePromsScore(firstScreening);
       const lastPromsScore = calculatePromsScore(lastScreening);
       const firstPamScore = firstScreening?.pam_total_score || '';
       const lastPamScore = lastScreening?.pam_total_score || '';
+
       const { data: followups } = await supabase
         .from('appointment_followups')
         .select('*')
         .eq('user_id', userId)
         .order('followup_date', { ascending: true })
         .limit(6);
+
       const formatBP = (sys: number | null, dia: number | null) => (sys && dia) ? `${sys}/${dia}` : '';
+
       const rowData: any = {
         'ID Card': patient.users?.id_card || '',
         'ชื่อ': patient.first_name || '',
@@ -500,6 +518,7 @@ export default function PatientManagementPage() {
         'คะแนน PROM (ล่าสุด)': lastPromsScore,
         'คะแนน PAM (ล่าสุด)': lastPamScore,
       };
+
       for (let i = 0; i < 6; i++) {
         const followup = followups?.[i];
         const prefix = `F${i + 1}`;
@@ -513,8 +532,10 @@ export default function PatientManagementPage() {
         rowData[`${prefix} แผนปฏิบัติชนิดอาหาร`] = followup?.food_type_status || '';
         rowData[`${prefix} แผนปฏิบัติการเคลื่อนไหว`] = followup?.movement_status || '';
       }
+
       return rowData;
     }));
+
     const ws = XLSX.utils.json_to_sheet(exportData);
     const baseCols = [
       { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 12 }, { wch: 20 }, { wch: 8 },
@@ -523,19 +544,20 @@ export default function PatientManagementPage() {
     ];
     const followupCols = Array(54).fill({ wch: 15 });
     ws['!cols'] = [...baseCols, ...followupCols];
+
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'ข้อมูลผู้ป่วย');
+    XLSX.utils.book_append_sheet(wb, ws, 'ข้อมูลผู้รับบริการ');
     const fileName = `patients_export_${mode}_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.xlsx`;
     XLSX.writeFile(wb, fileName);
   };
 
   const handleDeletePatient = async (patientId: string, patientName: string) => {
-    if (user?.role === 'osm') { alert('❌ อสม. ไม่มีสิทธิ์ลบข้อมูลผู้ป่วย'); return; }
-    if (!confirm(`⚠️ ยืนยันการลบผู้ป่วย ${patientName}? จะย้ายไปถังขยะ`)) return;
+    if (user?.role === 'osm') { alert('❌ อสม. ไม่มีสิทธิ์ลบข้อมูลผู้รับบริการ'); return; }
+    if (!confirm(`⚠️ ยืนยันการลบผู้รับบริการ ${patientName}? จะย้ายไปถังขยะ`)) return;
     try {
       const result = await deletePatient(patientId);
       if (result.success) {
-        alert('✅ ลบผู้ป่วยสำเร็จ!');
+        alert('✅ ลบผู้รับบริการสำเร็จ!');
         await loadPatients(accessibleHospitalIds);
         await loadDeletedPatients(accessibleHospitalIds);
       } else {
@@ -548,7 +570,7 @@ export default function PatientManagementPage() {
 
   const handleRestorePatient = async (patientId: string, patientName: string) => {
     if (user?.role === 'osm') { alert('❌ อสม. ไม่มีสิทธิ์กู้คืน'); return; }
-    if (!confirm(`♻️ ยืนยันการกู้คืนผู้ป่วย ${patientName}?`)) return;
+    if (!confirm(`♻️ ยืนยันการกู้คืนผู้รับบริการ ${patientName}?`)) return;
     try {
       const result = await restorePatient(patientId);
       if (result.success) {
@@ -645,8 +667,8 @@ export default function PatientManagementPage() {
           </button>
           <div className="flex items-center justify-between flex-wrap gap-4">
             <div>
-              <h1 className="text-3xl font-bold text-gray-800 mb-2">👥 จัดการผู้ป่วย</h1>
-              <p className="text-gray-600">จัดการข้อมูลผู้ป่วยและติดตามผลการรักษา</p>
+              <h1 className="text-3xl font-bold text-gray-800 mb-2">👥 จัดการผู้รับบริการ</h1>
+              <p className="text-gray-600">จัดการข้อมูลผู้รับบริการและติดตามผลการรักษา</p>
             </div>
             <div className="flex-1 max-w-md mx-4">
               <div className="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-xl p-4 border border-blue-200 shadow-sm">
@@ -690,7 +712,7 @@ export default function PatientManagementPage() {
                 </button>
               )}
               <button onClick={() => router.push('/admin/patients/new')} className="flex items-center gap-2 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600">
-                <Plus className="w-4 h-4" /> เพิ่มผู้ป่วยใหม่
+                <Plus className="w-4 h-4" /> เพิ่มผู้รับบริการใหม่
               </button>
               <button onClick={handleLogout} className="flex items-center gap-2 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600">
                 <LogOut className="w-4 h-4" /> ออกจากระบบ
@@ -705,7 +727,7 @@ export default function PatientManagementPage() {
           <div className="bg-white rounded-xl shadow-lg p-4 border">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center"><Users className="w-5 h-5 text-blue-600" /></div>
-              <div><p className="text-sm text-gray-500">ผู้ป่วยทั้งหมด</p><p className="text-2xl font-bold">{totalPatients.toLocaleString()}</p></div>
+              <div><p className="text-sm text-gray-500">ผู้รับบริการทั้งหมด</p><p className="text-2xl font-bold">{totalPatients.toLocaleString()}</p></div>
             </div>
           </div>
           <div className="bg-white rounded-xl shadow-lg p-4 border">
@@ -742,10 +764,10 @@ export default function PatientManagementPage() {
           <div className="flex items-start justify-between flex-wrap gap-3">
             <div>
               <p className="font-semibold mb-1">📌 คำอธิบาย Zone:</p>
-              <p>• <strong>Green Zone:</strong> ผู้ป่วยที่มีความพร้อมสูง (PAM L3-L4, PROMs สูง)</p>
-              <p>• <strong>Yellow Zone:</strong> ผู้ป่วยที่มีความพร้อมปานกลาง (PAM L2-L3)</p>
-              <p>• <strong>Red Zone:</strong> ผู้ป่วยที่ต้องการการดูแลใกล้ชิด (PAM L1, PROMs ต่ำ)</p>
-              <p>• <strong>ยังไม่ประเมิน:</strong> ผู้ป่วยที่ยังไม่ได้ทำแบบประเมิน PAM/PROMs (L0, Zero Zone หรือไม่มี Zone) — นับแบบยอดรวมลบด้วย 3 Zone หลัก จึงบวกกันครบ 100% เสมอ</p>
+              <p>• <strong>Green Zone:</strong> ผู้รับบริการที่มีความพร้อมสูง (PAM L3-L4, PROMs สูง)</p>
+              <p>• <strong>Yellow Zone:</strong> ผู้รับบริการที่มีความพร้อมปานกลาง (PAM L2-L3)</p>
+              <p>• <strong>Red Zone:</strong> ผู้รับบริการที่ต้องการการดูแลใกล้ชิด (PAM L1, PROMs ต่ำ)</p>
+              <p>• <strong>ยังไม่ประเมิน:</strong> ผู้รับบริการที่ยังไม่ได้ทำแบบประเมิน PAM/PROMs (L0, Zero Zone หรือไม่มี Zone) — นับแบบยอดรวมลบด้วย 3 Zone หลัก จึงบวกกันครบ 100% เสมอ</p>
             </div>
             <div className="text-right bg-white/60 rounded-lg px-3 py-2 border border-blue-200">
               <p className="text-xs text-gray-600">ตรวจสอบยอดรวม</p>
@@ -821,7 +843,7 @@ export default function PatientManagementPage() {
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                <Filter className="w-4 h-4 inline mr-1" /> PAM Level
+                <Filter className="w-4 h-4 inline mr-1" /> ระดับความพร้อม
               </label>
               <select
                 value={selectedPamLevel}
@@ -829,11 +851,11 @@ export default function PatientManagementPage() {
                 className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
               >
                 <option value="all">ทั้งหมด</option>
-                <option value="L0">L0 - ไม่ทราบ</option>
-                <option value="L1">L1 - Deny</option>
-                <option value="L2">L2 - General</option>
-                <option value="L3">L3 - Intensive</option>
-                <option value="L4">L4 - Champion</option>
+                <option value="L0">L0 - ยังไม่ได้ประเมิน</option>
+                <option value="L1">L1 - ไม่ยอมรับ</option>
+                <option value="L2">L2 - ทั่วไป</option>
+                <option value="L3">L3 - เข้มข้น</option>
+                <option value="L4">L4 - แชมป์เปี้ยน</option>
               </select>
             </div>
           </div>
@@ -891,7 +913,7 @@ export default function PatientManagementPage() {
                     <div className="flex items-center">โค้ช {getSortIcon('coach_name')}</div>
                   </th>
                   <th onClick={() => handleSort('pam_level')} className="px-6 py-4 text-left text-sm font-semibold text-gray-700 cursor-pointer hover:bg-gray-100 select-none">
-                    <div className="flex items-center">PAM Level {getSortIcon('pam_level')}</div>
+                    <div className="flex items-center">ระดับความพร้อม {getSortIcon('pam_level')}</div>
                   </th>
                   <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">จัดการ</th>
                 </tr>
@@ -901,7 +923,7 @@ export default function PatientManagementPage() {
                   <tr>
                     <td colSpan={7} className="px-6 py-12 text-center text-gray-500">
                       <Users className="w-12 h-12 mx-auto mb-4 text-gray-300" />
-                      <p>ไม่พบข้อมูลผู้ป่วย</p>
+                      <p>ไม่พบข้อมูลผู้รับบริการ</p>
                       {(searchTermNameHN || searchTermIdCard || selectedHospitalFilter !== 'all' || selectedCoachFilter !== 'all') && (
                         <button
                           onClick={() => { setSearchTermNameHN(''); setSearchTermIdCard(''); setSelectedHospitalFilter('all'); setSelectedCoachFilter('all'); handleSearch(); }}
@@ -939,14 +961,8 @@ export default function PatientManagementPage() {
                         <span className="text-sm">{patient.coach_name || '-'}</span>
                       </td>
                       <td className="px-6 py-4">
-                        <span className={`px-2 py-1 rounded-full text-xs font-semibold ${
-                          patient.pam_level === 'L4' ? 'bg-purple-100 text-purple-700' :
-                          patient.pam_level === 'L3' ? 'bg-blue-100 text-blue-700' :
-                          patient.pam_level === 'L2' ? 'bg-green-100 text-green-700' :
-                          patient.pam_level === 'L1' ? 'bg-yellow-100 text-yellow-700' :
-                          'bg-gray-100 text-gray-700'
-                        }`}>
-                          {patient.pam_level || 'L0'}
+                        <span className={`px-2 py-1 rounded-full text-xs font-semibold ${readinessBadgeClass(patient.pam_level)}`}>
+                          {readinessBadgeText(patient.pam_level)}
                         </span>
                       </td>
                       <td className="px-6 py-4">
@@ -977,7 +993,6 @@ export default function PatientManagementPage() {
               </tbody>
             </table>
           </div>
-
           {totalPages > 1 && (
             <div className="px-6 py-4 border-t bg-gray-50 flex items-center justify-between flex-wrap gap-4">
               <div className="text-sm text-gray-600">
@@ -1066,7 +1081,7 @@ export default function PatientManagementPage() {
             <div className="p-6 border-b flex justify-between items-center">
               <h2 className="text-2xl font-bold flex gap-2">
                 <Archive className="w-6 h-6" />
-                ผู้ป่วยที่ลบแล้ว ({deletedPatients.length})
+                ผู้รับบริการที่ลบแล้ว ({deletedPatients.length})
               </h2>
               <button onClick={() => setShowDeletedModal(false)} className="text-gray-400 hover:text-gray-600 text-2xl">×</button>
             </div>
@@ -1074,7 +1089,7 @@ export default function PatientManagementPage() {
               {deletedPatients.length === 0 ? (
                 <div className="text-center py-12">
                   <Archive className="w-16 h-16 mx-auto mb-4 text-gray-300" />
-                  <p>ไม่มีผู้ป่วยที่ถูกลบ</p>
+                  <p>ไม่มีผู้รับบริการที่ถูกลบ</p>
                 </div>
               ) : (
                 <div className="space-y-4">
