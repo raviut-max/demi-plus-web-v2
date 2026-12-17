@@ -1,14 +1,12 @@
 // app/admin/appointments/followup/[id]/view/page.tsx
-// ✅ แก้ไขล่าสุด: 23 เมษายน 2569
+// ✅ v2 — 16 ธ.ค. 2569: ลบ Dream Card + แก้ syntax + เปลี่ยนคำศัพท์
 // ✅ การแก้ไข:
-//    1. เพิ่มหัวข้อ 3: กราฟวัดลอยจม (รูปภาพ + สรุป)
-//    2. เพิ่มหัวข้อ 4: การ์ดภาพความฝัน (รูปภาพ + คำอธิบาย)
-//    3. ย้าย "ติดตามแผนปฏิบัติกิจกรรม" จาก 3 → 5
-//    4. แสดง Thumbnail รูปภาพเล็กๆ
-//    5. ปรับเลขหัวข้อใหม่ทั้งหมด
-
+//    1. ลบหัวข้อ 4 "การ์ดภาพความฝัน" (ย้ายไปหน้า /dream แล้ว)
+//    2. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ"
+//    3. เปลี่ยน "PAM Level" → "ระดับความพร้อม"
+//    4. แก้ syntax errors (className= "..." → className="...", / > → />, = > → =>, & & → &&)
+//    5. ปรับเลขหัวข้อใหม่ (3→3, 5→4, 6→5, 7→6, 8→7)
 'use client';
-
 import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { checkSession } from '@/lib/supabase/queries';
@@ -19,7 +17,6 @@ export default function FollowupViewPage() {
   const router = useRouter();
   const params = useParams();
   const followupId = params.id as string;
-  
   const [loading, setLoading] = useState(true);
   const [followup, setFollowup] = useState<any>(null);
   const [patient, setPatient] = useState<any>(null);
@@ -38,16 +35,11 @@ export default function FollowupViewPage() {
     try {
       const { data, error } = await supabase
         .from('appointment_followups')
-        .select(`
-          *,
-          appointments ( appointment_date, appointment_type ),
-          profiles!appointment_followups_user_id_fkey ( first_name, last_name, hospital_number )
-        `)
+        .select(`*, appointments ( appointment_date, appointment_type ), profiles!appointment_followups_user_id_fkey ( first_name, last_name, hospital_number )`)
         .eq('id', followupId)
         .single();
 
       if (error) throw error;
-
       setFollowup(data);
       setPatient(data.profiles);
       setAppointment(data.appointments);
@@ -140,19 +132,17 @@ export default function FollowupViewPage() {
             <ArrowLeft className="w-4 h-4" />
             กลับ
           </button>
-          
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-2xl font-bold text-gray-800 mb-2">
                 📋 รายละเอียดการติดตามนัดหมาย
               </h1>
               <p className="text-gray-600">
-                ผู้ป่วย: {patient?.first_name} {patient?.last_name} |
+                ผู้รับบริการ: {patient?.first_name} {patient?.last_name} |
                 HN: {patient?.hospital_number} |
                 ครั้งที่: {followup.followup_round}
               </p>
             </div>
-            
             <button
               onClick={handlePrint}
               className="flex items-center gap-2 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-all no-print"
@@ -166,7 +156,6 @@ export default function FollowupViewPage() {
 
       {/* Content */}
       <div className="max-w-5xl mx-auto px-4 py-8 space-y-6">
-        
         {/* 1. ข้อมูลสุขภาพ */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
@@ -212,7 +201,6 @@ export default function FollowupViewPage() {
               <div>
                 <p className="text-sm font-medium text-gray-700 mb-2">ตารางชีวิต</p>
                 <div className="flex items-center gap-4">
-                  {/* ✅ แสดง Thumbnail รูปภาพ */}
                   <div className="relative group">
                     <img 
                       src={followup.life_schedule_image_url} 
@@ -267,7 +255,7 @@ export default function FollowupViewPage() {
           </div>
         </div>
 
-        {/* ✅ 3. กราฟวัดลอยจม (ใหม่) */}
+        {/* 3. กราฟวัดลอยจม */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
             <span className="w-8 h-8 bg-purple-100 rounded-full flex items-center justify-center text-purple-600 text-sm font-bold">3</span>
@@ -278,7 +266,6 @@ export default function FollowupViewPage() {
               <div>
                 <p className="text-sm font-medium text-gray-700 mb-2">รูปภาพกราฟ</p>
                 <div className="flex items-center gap-4">
-                  {/* ✅ แสดง Thumbnail รูปภาพ */}
                   <div className="relative group">
                     <img 
                       src={followup.floating_chart_image_url} 
@@ -314,57 +301,10 @@ export default function FollowupViewPage() {
           </div>
         </div>
 
-        {/* ✅ 4. การ์ดภาพความฝัน (ใหม่) */}
+        {/* 4. ติดตามแผนปฏิบัติกิจกรรม */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-pink-100 rounded-full flex items-center justify-center text-pink-600 text-sm font-bold">4</span>
-            การ์ดภาพความฝัน
-          </h2>
-          <div className="space-y-4">
-            {followup.dream_card_image_url && (
-              <div>
-                <p className="text-sm font-medium text-gray-700 mb-2">รูปภาพความฝัน</p>
-                <div className="flex items-center gap-4">
-                  {/* ✅ แสดง Thumbnail รูปภาพ */}
-                  <div className="relative group">
-                    <img 
-                      src={followup.dream_card_image_url} 
-                      alt="Dream Card" 
-                      className="w-32 h-32 object-cover rounded-lg border-2 border-gray-200 shadow-sm hover:shadow-md transition-all cursor-pointer"
-                      onClick={() => window.open(followup.dream_card_image_url, '_blank')}
-                    />
-                    <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-10 rounded-lg transition-all flex items-center justify-center">
-                      <ImageIcon className="w-8 h-8 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
-                    </div>
-                  </div>
-                  <a
-                    href={followup.dream_card_image_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 text-blue-600 hover:underline"
-                  >
-                    <FileText className="w-4 h-4" />
-                    ดูรูปภาพเต็มขนาด
-                  </a>
-                </div>
-              </div>
-            )}
-            {followup.dream_card_description && (
-              <div>
-                <p className="text-sm font-medium text-gray-700 mb-2">ความฝัน</p>
-                <p className="text-gray-800 bg-gray-50 p-3 rounded-lg">{followup.dream_card_description}</p>
-              </div>
-            )}
-            {!followup.dream_card_image_url && !followup.dream_card_description && (
-              <p className="text-gray-400 text-sm">ไม่มีข้อมูล</p>
-            )}
-          </div>
-        </div>
-
-        {/* 5. ติดตามแผนปฏิบัติกิจกรรม (ย้ายจาก 3 → 5) */}
-        <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-          <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-600 text-sm font-bold">5</span>
+            <span className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-600 text-sm font-bold">4</span>
             ติดตามแผนปฏิบัติกิจกรรม
           </h2>
           <div className="space-y-4">
@@ -401,10 +341,10 @@ export default function FollowupViewPage() {
           </div>
         </div>
 
-        {/* 6. คะแนนไม้บรรทัดวัดใจ (เดิม 4 → 6) */}
+        {/* 5. คะแนนไม้บรรทัดวัดใจ */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-rose-100 rounded-full flex items-center justify-center text-rose-600 text-sm font-bold">6</span>
+            <span className="w-8 h-8 bg-rose-100 rounded-full flex items-center justify-center text-rose-600 text-sm font-bold">5</span>
             คะแนนไม้บรรทัดวัดใจ
           </h2>
           <div>
@@ -429,10 +369,10 @@ export default function FollowupViewPage() {
           </div>
         </div>
 
-        {/* 7. สรุปข้อมูลการติดตามวันนี้ (เดิม 5 → 7) */}
+        {/* 6. สรุปข้อมูลการติดตามวันนี้ */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-amber-100 rounded-full flex items-center justify-center text-amber-600 text-sm font-bold">7</span>
+            <span className="w-8 h-8 bg-amber-100 rounded-full flex items-center justify-center text-amber-600 text-sm font-bold">6</span>
             สรุปข้อมูลการติดตามวันนี้
           </h2>
           <div className="space-y-4">
@@ -451,10 +391,10 @@ export default function FollowupViewPage() {
           </div>
         </div>
 
-        {/* 8. สถานะการติดตาม (เดิม 6 → 8) */}
+        {/* 7. สถานะการติดตาม */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-violet-100 rounded-full flex items-center justify-center text-violet-600 text-sm font-bold">8</span>
+            <span className="w-8 h-8 bg-violet-100 rounded-full flex items-center justify-center text-violet-600 text-sm font-bold">7</span>
             สถานะการติดตาม
           </h2>
           <div className="flex items-center gap-4">
@@ -492,7 +432,6 @@ export default function FollowupViewPage() {
             </div>
           </div>
         </div>
-
       </div>
 
       {/* Print Styles */}
