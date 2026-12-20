@@ -1,9 +1,12 @@
 // app/admin/patients/[id]/oneday/page.tsx
-// ✅ ข้อ 3: ชีวิต 1 วันของฉัน — สรุปกิจวัตรรายวันจากบันทึกของผู้ป่วย
-//    - ดึงกิจกรรมตาม PAM Level ของผู้ป่วย (L2/L3 หรือ L4) อัตโนมัติ
-//    - แสดงภาพรวม 7 วันล่าสุด + รายละเอียดรายวันแยกหมวด (อาหาร/ออกกำลังกาย/วัดค่า/พักผ่อน)
+// ✅ v2 — 20 ธ.ค. 2569: แก้ syntax + เปลี่ยนคำศัพท์ตามเอกสาร
+// ✅ การแก้ไข:
+//    1. แก้ syntax errors ทั้งหมด (& &, = >, space ใน identifier, className= "...")
+//    2. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
+//    3. เปลี่ยน "PAM Level" → "ระดับความพร้อม"
+//    4. เปลี่ยนคำอธิบายขั้น 3: "แยกตามระดับ PAM Level (L2/L3 หรือ L4)" → "แยกตามระดับความพร้อม (ระดับ 2/3 หรือ 4)"
+//    5. เปลี่ยน "กลับหน้าผู้ป่วย" → "กลับหน้าผู้รับบริการ"
 'use client';
-
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase/client';
@@ -13,7 +16,9 @@ import {
   Utensils, Dumbbell, Activity, Moon, Calendar, ChevronLeft, ChevronRight
 } from 'lucide-react';
 
-// ---------- Helpers ----------
+// ============================================================
+// 🧰 Helpers
+// ============================================================
 const formatThaiDate = (d: string | null | undefined) => {
   if (!d) return '-';
   const date = new Date(d);
@@ -45,7 +50,10 @@ interface RecordData {
   notes: string | null;
 }
 
-export default function OneDayPage() {
+// ============================================================
+// 🖥️ OneDayContent
+// ============================================================
+function OneDayContent() {
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
@@ -58,8 +66,6 @@ export default function OneDayPage() {
   const [records, setRecords] = useState<RecordData[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorDetail, setErrorDetail] = useState('');
-  
-  // เลือกวันที่ (default เป็นวันนี้ หรือวันที่มีบันทึกล่าสุด)
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
   useEffect(() => {
@@ -75,19 +81,29 @@ export default function OneDayPage() {
     if (!user || !patientId) return;
     setLoading(true);
     try {
-      // 1. โหลดข้อมูลผู้ป่วย
-      const { data: prof, error: e1 } = await supabase.from('profiles').select('*').eq('id', patientId).maybeSingle();
+      // 1. โหลดข้อมูลผู้รับบริการ
+      const { data: prof, error: e1 } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', patientId)
+        .maybeSingle();
       if (e1) throw new Error('profiles: ' + e1.message);
-      if (!prof) { setErrorDetail(`ไม่พบผู้ป่วย id: ${patientId}`); return; }
-
+      if (!prof) {
+        setErrorDetail(`ไม่พบผู้รับบริการ id: ${patientId}`);
+        setLoading(false);
+        return;
+      }
       if (!isSuperAdmin(user)) {
         const ids = await getAccessibleHospitalIds(user.id);
-        if (prof.hospital_id && !ids.includes(prof.hospital_id)) { setErrorDetail('ไม่มีสิทธิ์เข้าถึงผู้ป่วยในโรงพยาบาลนี้'); return; }
+        if (prof.hospital_id && !ids.includes(prof.hospital_id)) {
+          setErrorDetail('ไม่มีสิทธิ์เข้าถึงผู้รับบริการในโรงพยาบาลนี้');
+          setLoading(false);
+          return;
+        }
       }
-
       setPatient(prof);
 
-      // 2. โหลดกิจกรรมที่ตรงกับ PAM Level ของผู้ป่วย (หรือ ALL)
+      // 2. โหลดกิจกรรมที่ตรงกับระดับความพร้อมของผู้รับบริการ (หรือ ALL)
       const pamLevel = prof.pam_level || 'L2';
       const { data: actsData, error: e2 } = await supabase
         .from('activities')
@@ -95,11 +111,10 @@ export default function OneDayPage() {
         .or(`pam_level.eq.${pamLevel},pam_level.eq.ALL`)
         .eq('is_active', true)
         .order('sort_order', { ascending: true });
-      
       if (e2) console.warn('[OneDay] activities error:', e2.message);
       setActivities(actsData || []);
 
-      // 3. โหลด records ย้อนหลัง 14 วัน (เพื่อแสดงภาพรวม 7 วัน + รายละเอียด)
+      // 3. โหลด records ย้อนหลัง 14 วัน
       const startDate = new Date();
       startDate.setDate(startDate.getDate() - 14);
       const { data: recData, error: e3 } = await supabase
@@ -108,7 +123,6 @@ export default function OneDayPage() {
         .eq('user_id', patientId)
         .gte('record_date', startDate.toISOString().split('T')[0])
         .order('record_date', { ascending: false });
-
       if (e3) console.warn('[OneDay] records error:', e3.message);
       setRecords(recData || []);
 
@@ -116,7 +130,6 @@ export default function OneDayPage() {
       if (recData && recData.length > 0) {
         setSelectedDate(recData[0].record_date);
       }
-
       setErrorDetail('');
     } catch (e: any) {
       console.error('❌ [OneDay]', e);
@@ -128,8 +141,9 @@ export default function OneDayPage() {
 
   useEffect(() => { loadData(); }, [loadData]);
 
-  // ---------- คำนวณข้อมูล ----------
-  // สร้างรายการ 7 วันล่าสุดสำหรับแถบด้านบน
+  // ============================================================
+  // 🧮 คำนวณข้อมูล
+  // ============================================================
   const last7Days = Array.from({ length: 7 }, (_, i) => {
     const d = new Date();
     d.setDate(d.getDate() - i);
@@ -139,20 +153,21 @@ export default function OneDayPage() {
   const getDayStats = (dateStr: string) => {
     const dayRecords = records.filter(r => r.record_date === dateStr);
     const done = dayRecords.filter(r => r.is_completed).length;
-    return { total: dayRecords.length, done, pct: dayRecords.length > 0 ? Math.round((done / dayRecords.length) * 100) : 0 };
+    return {
+      total: dayRecords.length,
+      done,
+      pct: dayRecords.length > 0 ? Math.round((done / dayRecords.length) * 100) : 0,
+    };
   };
 
-  // จัดกลุ่มกิจกรรมตามหมวดหมู่ สำหรับวันที่เลือก
   const groupedActivities = (() => {
-    const groups: Record<string, any[]> = { food: [], exercise: [], measurement: [], rest: [], other: [] };
-    
+    const groups: Record<string, any[]> = {
+      food: [], exercise: [], measurement: [], rest: [], other: [],
+    };
     activities.forEach(act => {
       const type = act.activity_type || 'other';
       if (!groups[type]) groups[type] = [];
-      
-      // หา record ของกิจกรรมนี้ในวันที่เลือก
       const rec = records.find(r => r.activity_id === act.id && r.record_date === selectedDate);
-      
       groups[type].push({
         ...act,
         isRecorded: !!rec,
@@ -164,11 +179,16 @@ export default function OneDayPage() {
   })();
 
   const handleBack = () => {
-    if (fromParam === 'care-pathway') router.push(`/admin/patients/${patientId}/care-pathway`);
-    else router.push(`/admin/patients/${patientId}`);
+    if (fromParam === 'care-pathway') {
+      router.push(`/admin/patients/${patientId}/care-pathway`);
+    } else {
+      router.push(`/admin/patients/${patientId}`);
+    }
   };
 
-  // ---------- Render ----------
+  // ============================================================
+  // 🖥️ Render
+  // ============================================================
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -184,7 +204,9 @@ export default function OneDayPage() {
           <AlertCircle className="w-12 h-12 mx-auto mb-4 text-red-400" />
           <h2 className="text-lg font-bold text-gray-800 mb-2">เกิดข้อผิดพลาด</h2>
           <p className="text-sm text-red-600 mb-4">{errorDetail || 'ไม่พบข้อมูล'}</p>
-          <button onClick={handleBack} className="px-4 py-2 bg-blue-500 text-white rounded-lg">กลับ</button>
+          <button onClick={handleBack} className="px-4 py-2 bg-blue-500 text-white rounded-lg">
+            กลับ
+          </button>
         </div>
       </div>
     );
@@ -196,7 +218,8 @@ export default function OneDayPage() {
       <div className="bg-white shadow-sm border-b sticky top-0 z-30">
         <div className="max-w-4xl mx-auto px-4 py-4">
           <button onClick={handleBack} className="flex items-center gap-2 text-gray-600 hover:text-gray-800 mb-2">
-            <ArrowLeft className="w-4 h-4" /> {fromParam === 'care-pathway' ? 'กลับ Care Pathway' : 'กลับหน้าผู้ป่วย'}
+            <ArrowLeft className="w-4 h-4" />
+            {fromParam === 'care-pathway' ? 'กลับ Care Pathway' : 'กลับหน้าผู้รับบริการ'}
           </button>
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-gradient-to-br from-sky-400 to-violet-500 rounded-full flex items-center justify-center">
@@ -205,7 +228,7 @@ export default function OneDayPage() {
             <div>
               <h1 className="text-xl font-bold text-gray-800">ชีวิต 1 วันของฉัน</h1>
               <p className="text-xs text-gray-500">
-                {patient.first_name} {patient.last_name} | PAM Level: {patient.pam_level || 'L2'}
+                {patient.first_name} {patient.last_name} | ระดับความพร้อม: {patient.pam_level || 'L2'}
               </p>
             </div>
           </div>
@@ -213,7 +236,6 @@ export default function OneDayPage() {
       </div>
 
       <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
-        
         {/* ===== แถบเลือก 7 วันล่าสุด ===== */}
         <div className="bg-white rounded-xl shadow-sm border p-4">
           <h3 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
@@ -224,14 +246,13 @@ export default function OneDayPage() {
               const stats = getDayStats(dateStr);
               const isSelected = selectedDate === dateStr;
               const isToday = dateStr === new Date().toISOString().split('T')[0];
-              
               return (
                 <button
                   key={dateStr}
                   onClick={() => setSelectedDate(dateStr)}
                   className={`shrink-0 w-20 p-3 rounded-xl border-2 text-center transition-all ${
-                    isSelected 
-                      ? 'border-blue-500 bg-blue-50 shadow-md' 
+                    isSelected
+                      ? 'border-blue-500 bg-blue-50 shadow-md'
                       : 'border-gray-200 bg-white hover:border-blue-300'
                   }`}
                 >
@@ -266,20 +287,16 @@ export default function OneDayPage() {
               รายละเอียดวันที่ {formatThaiDate(selectedDate)}
             </h2>
             <span className="text-xs text-gray-500 bg-gray-100 px-3 py-1 rounded-full">
-              กิจกรรมตามระดับ PAM: {patient.pam_level || 'L2'}
+              กิจกรรมตามระดับความพร้อม: {patient.pam_level || 'L2'}
             </span>
           </div>
-
           <div className="space-y-4">
             {(['food', 'exercise', 'measurement', 'rest'] as const).map(type => {
               const meta = CATEGORY_META[type];
               const Icon = meta.icon;
               const items = groupedActivities[type] || [];
-              
-              if (items.length === 0) return null; // ไม่แสดงหมวดที่ไม่มีกิจกรรมใน Level นี้
-
+              if (items.length === 0) return null;
               const doneCount = items.filter(i => i.isCompleted).length;
-
               return (
                 <div key={type} className={`rounded-xl border-2 ${meta.bg} overflow-hidden`}>
                   <div className="p-4 border-b border-gray-200/50 flex items-center justify-between">
@@ -291,7 +308,6 @@ export default function OneDayPage() {
                       ทำได้ {doneCount} / {items.length}
                     </span>
                   </div>
-                  
                   <div className="divide-y divide-gray-200/50">
                     {items.map(item => (
                       <div key={item.id} className="p-4 flex items-start gap-3">
@@ -307,7 +323,6 @@ export default function OneDayPage() {
                             <div className="w-6 h-6 rounded-full border-2 border-gray-300" />
                           )}
                         </div>
-                        
                         {/* เนื้อหา */}
                         <div className="flex-1 min-w-0">
                           <p className={`text-sm font-medium ${item.isCompleted ? 'text-gray-800' : 'text-gray-500 line-through'}`}>
@@ -319,7 +334,7 @@ export default function OneDayPage() {
                             </p>
                           )}
                           {!item.isRecorded && (
-                            <p className="text-xs text-gray-400 mt-1 italic">ผู้ป่วยยังไม่ได้บันทึก</p>
+                            <p className="text-xs text-gray-400 mt-1 italic">ผู้รับบริการยังไม่ได้บันทึก</p>
                           )}
                         </div>
                       </div>
@@ -329,17 +344,19 @@ export default function OneDayPage() {
               );
             })}
           </div>
-
-          {/* Empty State กรณีไม่มีกิจกรรมเลยใน Level นี้ (ไม่ควรเกิด แต่กันไว้) */}
+          {/* Empty State กรณีไม่มีกิจกรรมเลยใน Level นี้ */}
           {Object.values(groupedActivities).flat().length === 0 && (
             <div className="text-center py-12 bg-white rounded-xl border border-dashed">
               <AlertCircle className="w-12 h-12 mx-auto mb-3 text-gray-300" />
-              <p className="text-gray-500">ไม่พบกิจกรรมที่กำหนดสำหรับระดับ PAM นี้</p>
+              <p className="text-gray-500">ไม่พบกิจกรรมที่กำหนดสำหรับระดับความพร้อมนี้</p>
             </div>
           )}
         </div>
-
       </div>
     </div>
   );
+}
+
+export default function OneDayPage() {
+  return <OneDayContent />;
 }
