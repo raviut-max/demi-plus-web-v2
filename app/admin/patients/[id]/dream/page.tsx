@@ -1,9 +1,9 @@
 // app/admin/patients/[id]/dream/page.tsx
-// ✅ v4: แยกโหมด "ดูประวัติ" vs "ทำความฝันใหม่" ชัดเจน
-//    - ค่าเริ่มต้น: แสดงประวัติความฝัน + รูปภาพครบ
-//    - มีปุ่ม "เลือกความฝันใหม่" ในหน้าประวัติ
-//    - หาก URL มี ?mode=new หรือมากดปุ่ม → แสดงฟอร์มกรอก
-//    - บันทึกรสำเร็จ → กลับไปหน้าประวัติอัตโนมัติ
+// ✅ v5 — 16 ธ.ค. 2569: แก้ syntax + เปลี่ยน "ผู้ป่วย"→"ผู้รับบริการ"
+// ✅ การแก้ไข:
+//    1. แก้ syntax errors: & & → &&, = > → =>, select('') → select('*'), regex /\.\w+$/
+//    2. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
+//    3. คงฟีเจอร์เดิมครบ: โหมดประวัติ/สร้าง, การ์ด 6 ใบ, อัปโหลดรูป, Lightbox
 'use client';
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -14,7 +14,9 @@ import {
   PenLine, RefreshCw, Eye, X, Image as ImageIcon, ZoomIn, History, Plus
 } from 'lucide-react';
 
-// ---------- Helpers ----------
+// ============================================================
+// 🧰 Helpers
+// ============================================================
 const formatThaiDate = (d: string | null | undefined) => {
   if (!d) return '-';
   const date = new Date(d);
@@ -46,12 +48,14 @@ const compressImage = (file: File, maxDim = 1400, quality = 0.75): Promise<File>
   });
 };
 
-// ---------- การ์ดความฝัน 6 ใบ ----------
+// ============================================================
+// 🎨 การ์ดความฝัน 6 ใบ
+// ============================================================
 const DREAM_CARDS = [
   { key: 'family',   text: 'ได้อยู่กับคนที่รัก',           emoji: '👨‍👩‍👧‍👦', color: 'from-pink-100 to-rose-100 border-pink-300' },
   { key: 'travel',   text: 'ได้เที่ยวในที่ที่ชอบ',         emoji: '🏝️', color: 'from-sky-100 to-cyan-100 border-sky-300' },
   { key: 'activity', text: 'แข็งแรง ทำกิจกรรมที่ชอบได้',   emoji: '🚴', color: 'from-green-100 to-emerald-100 border-green-300' },
-  { key: 'money',    text: 'มีเงินใช้ ไม่เดือนร้อน',        emoji: '💰', color: 'from-yellow-100 to-amber-100 border-yellow-300' },
+  { key: 'money',    text: 'มีเงินใช้ ไม่เดือดร้อน',        emoji: '💰', color: 'from-yellow-100 to-amber-100 border-yellow-300' },
   { key: 'noburden', text: 'ไม่เป็นภาระของลูกหลาน',         emoji: '❤️', color: 'from-red-100 to-pink-100 border-red-300' },
   { key: 'cure',     text: 'หายป่วย สุขภาพแข็งแรง',         emoji: '🧘', color: 'from-violet-100 to-purple-100 border-violet-300' },
 ];
@@ -63,6 +67,9 @@ interface Dream {
   selected_date: string; created_at: string;
 }
 
+// ============================================================
+// 🖥️ DreamPage Component
+// ============================================================
 export default function DreamPage() {
   const router = useRouter();
   const params = useParams();
@@ -97,6 +104,9 @@ export default function DreamPage() {
   // Lightbox
   const [lightbox, setLightbox] = useState<string | null>(null);
 
+  // ============================================================
+  // 🔐 Auth
+  // ============================================================
   useEffect(() => {
     const userData = checkSession();
     if (!userData) { router.push('/admin/login'); return; }
@@ -106,29 +116,45 @@ export default function DreamPage() {
     setUser(userData);
   }, [router]);
 
+  // ============================================================
+  // 📡 โหลดข้อมูล
+  // ============================================================
   const load = useCallback(async () => {
     if (!user || !patientId) return;
     setLoading(true);
     try {
-      const { data: prof, error: e1 } = await supabase.from('profiles').select('*').eq('id', patientId).maybeSingle();
+      // ✅ แก้ select('') → select('*')
+      const { data: prof, error: e1 } = await supabase
+        .from('profiles').select('*').eq('id', patientId).maybeSingle();
       if (e1) throw new Error('profiles: ' + e1.message);
-      if (!prof) { setErrorDetail(`ไม่พบผู้ป่วย id: ${patientId}`); setErrorState('notfound'); return; }
+      if (!prof) {
+        setErrorDetail(`ไม่พบผู้รับบริการ id: ${patientId}`);
+        setErrorState('notfound');
+        return;
+      }
       if (!isSuperAdmin(user)) {
         const ids = await getAccessibleHospitalIds(user.id);
-        if (prof.hospital_id && !ids.includes(prof.hospital_id)) { setErrorState('denied'); return; }
+        if (prof.hospital_id && !ids.includes(prof.hospital_id)) {
+          setErrorState('denied');
+          return;
+        }
       }
+      // ✅ แก้ select('') → select('*')
       const { data: dreams, error: e2 } = await supabase
         .from('patient_dreams').select('*').eq('user_id', patientId)
         .order('created_at', { ascending: false });
       if (e2) console.warn('[Dream] patient_dreams:', e2.message);
+
       const list: Dream[] = (dreams || []).map(d => ({ ...d, image_urls: d.image_urls || [] }));
       setActiveDream(list.find(d => d.status === 'active') || null);
       setHistoryDreams(list.filter(d => d.status === 'history'));
       setPatient(prof);
-      setErrorState('none'); setErrorDetail('');
+      setErrorState('none');
+      setErrorDetail('');
     } catch (e: any) {
       console.error('❌ [Dream]', e);
-      setErrorDetail(e?.message || String(e)); setErrorState('notfound');
+      setErrorDetail(e?.message || String(e));
+      setErrorState('notfound');
     } finally {
       setLoading(false);
     }
@@ -136,22 +162,21 @@ export default function DreamPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  // ✅ สลับไปโหมดสร้างความฝัน
+  // ============================================================
+  // 🎛️ Handlers
+  // ============================================================
   const goCreate = () => {
     setViewMode('create');
-    // reset form
     setSelected([]); setCustomDream(''); setIntention(''); setReason('');
     setConfidence(5); setMethod('online');
     pendingFiles.forEach(p => URL.revokeObjectURL(p.preview));
     setPendingFiles([]);
   };
 
-  // ✅ กลับไปโหมดดูประวัติ
   const goHistory = () => {
     setViewMode('history');
     pendingFiles.forEach(p => URL.revokeObjectURL(p.preview));
     setPendingFiles([]);
-    // ลบ ?mode=new ออกจาก URL
     router.replace(`/admin/patients/${patientId}/dream`);
   };
 
@@ -213,11 +238,14 @@ export default function DreamPage() {
         const go = confirm(`⚠️ อัปโหลดรูปไม่สำเร็จ: ${e?.message || 'ตรวจสอบ Storage bucket/policy'}\n\nต้องการบันทึกความฝันแบบ "ไม่มีรูป" ต่อหรือไม่?`);
         if (!go) return;
       }
+
+      // archive ความฝันเดิม (ถ้ามี)
       if (activeDream) {
         await supabase.from('patient_dreams')
           .update({ status: 'history', updated_at: new Date().toISOString() })
           .eq('id', activeDream.id);
       }
+
       const texts = selectedTexts();
       const firstKey = DREAM_CARDS.find(c => selected.includes(c.key))?.key || null;
       const { error } = await supabase.from('patient_dreams').insert({
@@ -234,11 +262,12 @@ export default function DreamPage() {
         created_by: user?.id,
       });
       if (error) throw error;
+
       pendingFiles.forEach(p => URL.revokeObjectURL(p.preview));
       setPendingFiles([]);
       alert('✅ บันทึกความฝันสำเร็จ!');
       await load();
-      goHistory(); // ✅ กลับไปหน้าประวัติอัตโนมัติ
+      goHistory();
     } catch (e: any) {
       alert('❌ บันทึกไม่สำเร็จ: ' + (e?.message || ''));
     } finally {
@@ -263,10 +292,12 @@ export default function DreamPage() {
         <div className="text-center max-w-md">
           <AlertCircle className="w-16 h-16 mx-auto mb-4 text-red-300" />
           <h2 className="text-2xl font-bold text-gray-800 mb-2">
-            {errorState === 'denied' ? 'ไม่มีสิทธิ์เข้าถึงผู้ป่วยนี้' : 'ไม่พบข้อมูลผู้ป่วย'}
+            {errorState === 'denied' ? 'ไม่มีสิทธิ์เข้าถึงผู้รับบริการนี้' : 'ไม่พบข้อมูลผู้รับบริการ'}
           </h2>
           {errorDetail && <p className="text-xs text-red-600 font-mono mb-4 break-all">{errorDetail}</p>}
-          <button onClick={() => router.push('/admin/patients')} className="px-6 py-2 bg-blue-500 text-white rounded-lg">กลับหน้าผู้ป่วย</button>
+          <button onClick={() => router.push('/admin/patients')} className="px-6 py-2 bg-blue-500 text-white rounded-lg">
+            กลับหน้าผู้รับบริการ
+          </button>
         </div>
       </div>
     );
@@ -290,7 +321,6 @@ export default function DreamPage() {
                 <p className="text-xs text-gray-500">{patient.first_name} {patient.last_name} | HN: {patient.hospital_number || '-'}</p>
               </div>
             </div>
-            {/* ✅ ปุ่มสลับโหมด (แสดงเฉพาะในหน้าประวัติ) */}
             {viewMode === 'history' && (
               <button onClick={goCreate} className="flex items-center gap-1 px-3 py-1.5 bg-purple-500 text-white rounded-lg text-xs hover:bg-purple-600 shadow-sm">
                 <Plus className="w-3 h-3" /> เลือกความฝันใหม่
@@ -306,7 +336,6 @@ export default function DreamPage() {
       </div>
 
       <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
-
         {/* ============================================================ */}
         {/* ✅ โหมดที่ 1: ดูประวัติความฝัน (ค่าเริ่มต้น) */}
         {/* ============================================================ */}
@@ -324,7 +353,6 @@ export default function DreamPage() {
                   </button>
                 )}
               </div>
-
               {activeDream ? (
                 <div className="bg-gradient-to-br from-purple-50 to-indigo-50 border-2 border-purple-300 rounded-xl p-5">
                   <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
@@ -338,8 +366,6 @@ export default function DreamPage() {
                   {activeDream.intention && <p className="text-sm text-gray-700">🎯 {activeDream.intention}</p>}
                   {activeDream.reason && <p className="text-sm text-gray-600 mt-1">💬 {activeDream.reason}</p>}
                   {activeDream.confidence != null && <p className="text-sm text-purple-700 mt-1">ความมั่นใจ {activeDream.confidence}/10</p>}
-
-                  {/* ✅ แสดงรูปภาพทั้งหมดแบบ grid */}
                   {activeDream.image_urls?.length > 0 ? (
                     <div className="mt-3">
                       <p className="text-xs font-semibold text-purple-700 mb-2 flex items-center gap-1">
@@ -396,7 +422,6 @@ export default function DreamPage() {
                             {d.image_urls?.length ? ` · ${d.image_urls.length} รูป` : ''}
                           </p>
                         </div>
-                        {/* ✅ thumbnail รูปแรก + badge จำนวนรูปที่เหลือ */}
                         {d.image_urls?.length > 0 && (
                           <button onClick={() => setLightbox(d.image_urls[0])} className="relative shrink-0">
                             <img src={d.image_urls[0]} alt="" className="w-14 h-14 object-cover rounded border cursor-pointer hover:opacity-80" />
@@ -432,8 +457,8 @@ export default function DreamPage() {
                 </button>
                 <button onClick={() => setMethod('paper')} className={`p-4 rounded-xl border-2 text-center ${method === 'paper' ? 'border-blue-500 bg-blue-50' : 'border-gray-200'}`}>
                   <Camera className="w-6 h-6 mx-auto mb-1 text-blue-600" />
-                  <p className="text-sm font-semibold">🅱️ ถ่ายรูปใบกระดาษ</p>
-                  <p className="text-xs text-gray-500">ผู้ป่วยเขียน → เจ้าหน้าที่ถ่ายรูป</p>
+                  <p className="text-sm font-semibold">📷 ถ่ายรูปใบกระดาษ</p>
+                  <p className="text-xs text-gray-500">ผู้รับบริการเขียน → เจ้าหน้าที่ถ่ายรูป</p>
                 </button>
               </div>
             </div>

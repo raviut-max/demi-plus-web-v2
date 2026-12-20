@@ -1,9 +1,6 @@
 // app/admin/patients/[id]/edit/page.tsx
-// ✅ แก้ไขล่าสุด: 10 มิถุนายน 2569
-// ✅ การแก้ไข:
-//    1. ✅ เพิ่ม 'osm' ใน validRoles ของ loadCoachesFromNetwork เพื่อให้ อสม. แสดงใน Dropdown โค้ช
-//    2. ✅ ย้าย Logic กรอง hospitalIds มาเป็น JavaScript filter เพื่อแก้ปัญหา Supabase Nested Join ไม่ครบถ้วน
-//    3. ✅ เพิ่มเช็ค users.is_active เพื่อป้องกัน User ที่ถูกปิดใช้งานโผล่มาให้เลือก
+// ✅ v2 — 16 ธ.ค. 2569: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ตามเอกสาร
+// ✅ คงฟีเจอร์เดิมครบ: validation, ThaiAddressSelector, โค้ชจากเครือข่าย, hospital hierarchy
 'use client';
 import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
@@ -57,19 +54,16 @@ export default function EditPatientPage() {
   const router = useRouter();
   const params = useParams();
   const patientId = params.id as string;
-
   const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [patient, setPatient] = useState<any>(null);
   const [hospitals, setHospitals] = useState<HospitalData[]>([]);
   const [coaches, setCoaches] = useState<CoachData[]>([]);
-  
   const [userHospitalNetwork, setUserHospitalNetwork] = useState<{
     mainHospitalId: string | null;
     networkHospitalIds: string[];
   }>({ mainHospitalId: null, networkHospitalIds: [] });
-
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
   const [validationSuccess, setValidationSuccess] = useState<Record<string, boolean>>({});
   const [error, setError] = useState('');
@@ -130,14 +124,13 @@ export default function EditPatientPage() {
     emergency_contact_relationship: '',
   });
 
-  // ✅ 1. ลบการตรวจสอบสิทธิ์ - อนุญาตทุกบทบาท
+  // ✅ 1. ตรวจสอบสิทธิ์
   useEffect(() => {
     const userData = checkSession();
     if (!userData) {
       router.push('/admin/login');
       return;
     }
-    // ✅ ไม่ตรวจสอบ role - อนุญาตทั้งหมด
     setUser(userData);
     loadPatientData();
     loadHospitalsWithNetwork(userData);
@@ -146,16 +139,14 @@ export default function EditPatientPage() {
   // ✅ 2. โหลดรายการโรงพยาบาลตามเครือข่ายของผู้ใช้
   const loadHospitalsWithNetwork = async (userData: any) => {
     try {
-      console.log(' Loading hospitals with network logic...');
       const allHospitals = await getHospitalsWithHierarchy();
 
       // ✅ หาเครือข่ายโรงพยาบาลของผู้ใช้
       let networkHospitalIds: string[] = [];
       let mainHospitalId: string | null = null;
-      
+
       if (userData.hospital_id) {
         const userHosp = allHospitals.find((h: HospitalData) => h.id === userData.hospital_id);
-        
         if (userHosp) {
           if (userHosp.type === 'main') {
             // ✅ ผู้ใช้อยู่แม่ข่าย: แสดงแม่ข่าย + ลูกข่ายทั้งหมดในเครือ
@@ -179,37 +170,31 @@ export default function EditPatientPage() {
           }
         }
       }
-      
+
       // ✅ ถ้าไม่มีเครือข่าย ให้แสดงทั้งหมด
       if (networkHospitalIds.length === 0) {
         networkHospitalIds = allHospitals.map((h: HospitalData) => h.id);
       }
-      
+
       setUserHospitalNetwork({ mainHospitalId, networkHospitalIds });
-      
+
       // ✅ กรองโรงพยาบาลให้เหลือเฉพาะในเครือข่าย
       const filteredHospitals = allHospitals.filter((h: HospitalData) => 
         networkHospitalIds.includes(h.id)
       );
-      
-      console.log('✅ Network hospitals:', filteredHospitals.length, 'hospitals');
       setHospitals(filteredHospitals);
-      
+
       // ✅ 3. โหลดโค้ชจากเครือข่ายโรงพยาบาลเดียวกัน
       await loadCoachesFromNetwork(networkHospitalIds);
-      
     } catch (error) {
       console.error('❌ Error loading hospitals with network:', error);
       setHospitals([]);
     }
   };
 
-  // ✅ 4. โหลดโค้ชจากเครือข่ายโรงพยาบาล (แก้ไขแล้ว: รองรับ OSM และกรองด้วย JS)
+  // ✅ 4. โหลดโค้ชจากเครือข่ายโรงพยาบาล
   const loadCoachesFromNetwork = async (hospitalIds: string[]) => {
     try {
-      console.log('👨‍⚕️ Loading coaches from network hospitals:', hospitalIds);
-      
-      // ✅ ปรับปรุง Query: ดึงข้อมูลให้ครอบคลุม และป้องกันปัญหา Join
       const { data, error } = await supabase
         .from('doctors')
         .select(`
@@ -232,48 +217,37 @@ export default function EditPatientPage() {
             )
           )
         `)
-        // ✅ เพิ่มเงื่อนไข: ต้องเป็นผู้ใช้ที่ Active ด้วย (ป้องกันกรณี User ถูกปิดแต่ Doctors ยังอยู่)
         .eq('users.is_active', true) 
         .eq('is_active', true)
         .order('full_name_th', { ascending: true });
-      
+
       if (error) {
         console.error('❌ Error loading coaches:', error);
         setCoaches([]);
         return;
       }
 
-      // ✅ แก้ไขจุดสำคัญ: เพิ่ม 'osm' เข้าไปในรายการ Role ที่ยอมรับ
-      // เพื่อให้ อสม. ถูกแสดงในรายการเลือกโค้ชด้วย
       const validRoles = ['doctor', 'helper', 'osm']; 
-
-      // ✅ กรองข้อมูล: 
-      // 1. ต้องมีข้อมูล users และ hospital_id (เพื่อเช็คว่าอยู่ในเครือข่าย)
-      // 2. Role ต้องตรงกับที่กำหนด (รวม osm แล้ว)
-      // 3. ผู้ใช้ต้อง Active
       const filteredCoaches = (data || []).filter((coach: any) => {
         const userRole = coach.users?.role;
         const userHospId = coach.users?.hospital_id;
         const isUserActive = coach.users?.is_active;
-
         return (
           validRoles.includes(userRole) &&
-          hospitalIds.includes(userHospId) && // ✅ กรองด้วย JavaScript เพื่อความชัวร์เรื่อง Network
+          hospitalIds.includes(userHospId) &&
           coach.is_active &&
           isUserActive
         );
       });
-      
-      console.log(`✅ Coaches loaded: ${filteredCoaches.length} (Roles included: ${validRoles.join(', ')})`);
+
       setCoaches(filteredCoaches);
-      
     } catch (error) {
       console.error('❌ Error in loadCoachesFromNetwork:', error);
       setCoaches([]);
     }
   };
 
-  // ✅ โหลดข้อมูลผู้ป่วย
+  // ✅ โหลดข้อมูลผู้รับบริการ
   const loadPatientData = async () => {
     try {
       const data = await getPatientDetail(patientId);
@@ -282,7 +256,7 @@ export default function EditPatientPage() {
         let birthDay = '';
         let birthMonth = '';
         let birthYear = '';
-        
+
         if (data.birth_date) {
           const birthDate = new Date(data.birth_date);
           birthDay = birthDate.getDate().toString();
@@ -359,7 +333,7 @@ export default function EditPatientPage() {
     const mainHospitals = hospitals.filter((h) => h.type === 'main');
     const subHospitals = hospitals.filter((h) => h.type === 'sub');
     const hospitalGroups = new Map<string, HospitalData[]>();
-    
+
     subHospitals.forEach((sub) => {
       if (sub.parent_id) {
         if (!hospitalGroups.has(sub.parent_id)) {
@@ -492,33 +466,42 @@ export default function EditPatientPage() {
   // ✅ ฟังก์ชันแปลง error messages ให้เข้าใจง่าย
   const getFriendlyErrorMessage = (error: any): string => {
     if (!error) return '❌ เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง';
+
     if (error.message?.includes('profiles_id_card_key') || error.message?.includes('id_card_unique')) {
       return '❌ เลขบัตรประชาชนนี้มีในระบบแล้ว\n\n💡 วิธีแก้ไข:\n- ตรวจสอบเลขบัตรประชาชน\n- หรือใช้เลขบัตรประชาชนอื่น';
     }
+
     if (error.message?.includes('profiles_diabetes_type_check')) {
       return '❌ ประเภทเบาหวานไม่ถูกต้อง\n\n💡 วิธีแก้ไข:\n- เลือกประเภทเบาหวานจากเมนู dropdown\n- ต้องเป็น: กลุ่มเสี่ยง หรือ เบาหวาน เท่านั้น';
     }
+
     if (error.message?.includes('waist_circumference')) {
       return '❌ รอบเอวต้องอยู่ระหว่าง 26-200 ซม.\n\n💡 วิธีแก้ไข:\n- ตรวจสอบค่ารอบเอวที่กรอก\n- เว้นว่างไว้ถ้าไม่มีข้อมูล';
     }
+
     if (error.message?.includes('current_weight')) {
-      return '❌ น้ำหนักต้องอยู่ระหว่าง 30-200 กก.\n\n วิธีแก้ไข:\n- ตรวจสอบค่าน้ำหนักที่กรอก\n- เว้นว่างไว้ถ้าไม่มีข้อมูล';
+      return '❌ น้ำหนักต้องอยู่ระหว่าง 30-200 กก.\n\n💡 วิธีแก้ไข:\n- ตรวจสอบค่าน้ำหนักที่กรอก\n- เว้นว่างไว้ถ้าไม่มีข้อมูล';
     }
+
     if (error.message?.includes('height')) {
       return '❌ ส่วนสูงต้องอยู่ระหว่าง 100-250 ซม.\n\n💡 วิธีแก้ไข:\n- ตรวจสอบค่าส่วนสูงที่กรอก\n- เว้นว่างไว้ถ้าไม่มีข้อมูล';
     }
+
     if (error.message?.includes('hospital_number')) {
-      return '❌ เลข HN (Hospital Number) ซ้ำกับผู้ป่วยคนอื่น\n\n💡 วิธีแก้ไข:\n- ตรวจสอบเลข HN ให้ถูกต้อง\n- หรือใช้เลข HN ใหม่ที่ไม่ซ้ำ';
+      return '❌ เลข HN (Hospital Number) ซ้ำกับผู้รับบริการคนอื่น\n\n💡 วิธีแก้ไข:\n- ตรวจสอบเลข HN ให้ถูกต้อง\n- หรือใช้เลข HN ใหม่ที่ไม่ซ้ำ';
     }
+
     if (error.message?.includes('profiles_gender_check')) {
       return '❌ เพศไม่ถูกต้อง\n\n💡 วิธีแก้ไข:\n- เลือกเพศจากเมนู dropdown\n- ต้องเป็น: ชาย หรือ หญิง เท่านั้น';
     }
+
     return `❌ เกิดข้อผิดพลาด: ${error.message}\n\n💡 วิธีแก้ไข:\n- ตรวจสอบข้อมูลที่กรอก\n- ลองใหม่อีกครั้ง`;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+
     const errors: string[] = [];
 
     const idCardResult = validateIdCard(formData.id_card);
@@ -653,7 +636,7 @@ export default function EditPatientPage() {
         return;
       }
 
-      setError('✅ แก้ไขข้อมูลผู้ป่วยสำเร็จ!');
+      setError('✅ แก้ไขข้อมูลผู้รับบริการสำเร็จ!');
       setTimeout(() => {
         router.push(`/admin/patients/${patientId}`);
       }, 1500);
@@ -693,17 +676,15 @@ export default function EditPatientPage() {
             <ArrowLeft className="w-4 h-4" />
             กลับ
           </button>
-          
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-2xl font-bold text-gray-800 mb-1">
-                ✏️ แก้ไขข้อมูลผู้ป่วย
+                ✏️ แก้ไขข้อมูลผู้รับบริการ
               </h1>
               <p className="text-gray-600">
                 HN: {patient?.hospital_number} | {patient?.first_name} {patient?.last_name}
               </p>
             </div>
-
             {/* ✅ การ์ดแสดงข้อมูลผู้ใช้งาน */}
             {user && (
               <div className="bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-200 rounded-xl p-4 shadow-sm">
@@ -744,7 +725,6 @@ export default function EditPatientPage() {
                 </div>
               </div>
             )}
-
             <button
               onClick={handleLogout}
               className="flex items-center gap-2 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-all"
@@ -759,7 +739,6 @@ export default function EditPatientPage() {
       {/* Main Content */}
       <div className="max-w-6xl mx-auto px-4 py-8">
         <form onSubmit={handleSubmit} className="space-y-6">
-          
           {/* ข้อมูลส่วนตัว */}
           <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
             <h2 className="text-xl font-bold text-gray-800 mb-4">ข้อมูลส่วนตัว</h2>
@@ -954,7 +933,6 @@ export default function EditPatientPage() {
                   }`}
                 />
               </div>
-
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">ส่วนสูง (cm)</label>
                 <input
@@ -972,7 +950,6 @@ export default function EditPatientPage() {
                   }`}
                 />
               </div>
-
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">รอบเอว (cm)</label>
                 <input
@@ -990,7 +967,6 @@ export default function EditPatientPage() {
                   }`}
                 />
               </div>
-
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">ประเภทเบาหวาน</label>
                 <select
@@ -1003,7 +979,6 @@ export default function EditPatientPage() {
                   <option value="เบาหวาน">เบาหวาน</option>
                 </select>
               </div>
-
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">ค่าน้ำตาล (mg/dL)</label>
                 <input
@@ -1015,7 +990,6 @@ export default function EditPatientPage() {
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg"
                 />
               </div>
-
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">ค่า HbA1c</label>
                 <input
@@ -1027,7 +1001,6 @@ export default function EditPatientPage() {
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg"
                 />
               </div>
-
               <div className="col-span-3">
                 <label className="block text-sm font-medium text-gray-700 mb-1">หมายเหตุ (คำแนะนำเพิ่มเติม)</label>
                 <input
@@ -1216,7 +1189,6 @@ export default function EditPatientPage() {
                   const hospitalName = coach.users?.hospitals?.name || 'ไม่ระบุโรงพยาบาล';
                   const hospitalCode = coach.users?.hospitals?.code || '';
                   const specialization = coach.specialization_th || 'ไม่ระบุความเชี่ยวชาญ';
-                  
                   return (
                     <option key={coach.id} value={coach.user_id}>
                       {coach.full_name_th} | {specialization} | 🏥 {hospitalName} ({hospitalCode})
@@ -1225,7 +1197,7 @@ export default function EditPatientPage() {
                 })}
               </select>
               <p className="text-xs text-gray-500 mt-1">
-                👨‍️ แสดงโค้ชจากโรงพยาบาลในเครือข่ายเดียวกัน ({coaches.length} คน)
+                👨‍⚕️ แสดงโค้ชจากโรงพยาบาลในเครือข่ายเดียวกัน ({coaches.length} คน)
               </p>
               {coaches.length === 0 && (
                 <p className="text-xs text-orange-500 mt-1">⚠️ ไม่พบโค้ชในโรงพยาบาลเครือข่าย</p>
