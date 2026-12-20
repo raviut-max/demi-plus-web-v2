@@ -1,6 +1,9 @@
 // app/admin/appointments/followup/[id]/page.tsx
-// ✅ v2 — 16 ธ.ค. 2569: ลบส่วน "Dream Card - บัตรความฝัน" ออก + แก้ syntax errors ทั้งหมด
-// ✅ คงฟีเจอร์เดิมครบ: auto-select, upload รูป life_schedule/floating_chart, บันทึก followup
+// ✅ v3 — 20 ธ.ค. 2569: แบบ A — รองรับ 2 โหมดผ่าน path เดียว
+//    /followup/{patientId}  → create mode (บันทึกการติดตามผลใหม่)
+//    /followup/{followupId} → edit mode (แก้ไขการติดตามผลเดิม)
+//    วิธี: init() query appointment_followups ก่อน → ไม่พบ → query profiles (patientId)
+//    + ลบ Dream Card แล้ว (v2) + แก้ artifact ทั้งหมด
 'use client';
 import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
@@ -9,13 +12,12 @@ import {
   checkSession,
   logout,
   getUserHospitalInfo,
-  getAccessibleHospitalIds,
 } from '@/lib/supabase/queries';
 import {
   ArrowLeft, Calendar, Clock, User, Stethoscope, FileText,
   Camera, Image as ImageIcon, X, Loader2, CheckCircle, AlertCircle,
   Heart, Activity, TrendingUp, Save, LogOut, Hospital, Building2,
-  UserCheck, Sparkles, RefreshCw,
+  UserCheck, RefreshCw,
 } from 'lucide-react';
 
 interface Hospital {
@@ -77,7 +79,6 @@ function normalizeCoach(d: any): Coach {
     hospital_type: h?.type,
   };
 }
-
 async function fetchPatientById(id: string): Promise<Patient | null> {
   for (const sel of PATIENT_SELECTS) {
     const { data, error } = await supabase.from('profiles').select(sel).eq('id', id).maybeSingle();
@@ -87,7 +88,6 @@ async function fetchPatientById(id: string): Promise<Patient | null> {
   }
   return null;
 }
-
 async function fetchHospitalById(id: string): Promise<Hospital | null> {
   if (!id) return null;
   for (const sel of HOSPITAL_SELECTS) {
@@ -96,7 +96,6 @@ async function fetchHospitalById(id: string): Promise<Hospital | null> {
   }
   return null;
 }
-
 async function fetchUserExtras(userId: string): Promise<{ id_card?: string; phone?: string }> {
   for (const sel of ['id_card, phone', 'id_card', 'phone']) {
     const { data, error } = await supabase.from('users').select(sel).eq('id', userId).maybeSingle();
@@ -104,13 +103,11 @@ async function fetchUserExtras(userId: string): Promise<{ id_card?: string; phon
   }
   return {};
 }
-
 async function loadAllHospitals(): Promise<Hospital[]> {
   const { data, error } = await supabase.from('hospitals').select('id, name, code, type, parent_id');
   if (error) { console.error('❌ [loadAllHospitals]', error.message); return []; }
   return (data || []) as Hospital[];
 }
-
 function computePatientNetwork(patient: Patient, allHospitals: Hospital[]): { ids: string[]; label: string } {
   if (!patient.hospital_id) return { ids: [], label: '-' };
   const h = allHospitals.find((x) => x.id === patient.hospital_id);
@@ -121,7 +118,6 @@ function computePatientNetwork(patient: Patient, allHospitals: Hospital[]): { id
   const label = main ? `${main.name}${net.length > 1 ? ` (+${net.length - 1} ลูกข่าย)` : ''}` : h.name || '-';
   return { ids: net.map((x) => x.id), label };
 }
-
 async function fetchCoachNetworkList(scopeIds: string[]): Promise<Coach[]> {
   if (!scopeIds.length) return [];
   for (const sel of COACH_EMBED_SELECTS) {
@@ -153,7 +149,6 @@ async function fetchCoachNetworkList(scopeIds: string[]): Promise<Coach[]> {
     hospital_name: hMap[uMap[d.user_id]]?.name, hospital_type: hMap[uMap[d.user_id]]?.type,
   })).sort((a, b) => (a.full_name_th || '').localeCompare(b.full_name_th || '', 'th'));
 }
-
 async function fetchCoachByAnyId(id: string): Promise<Coach | null> {
   if (!id) return null;
   for (const col of ['user_id', 'id']) {
@@ -174,7 +169,6 @@ async function fetchCoachByAnyId(id: string): Promise<Coach | null> {
   }
   return null;
 }
-
 const compressImage = (file: File, maxDim = 1400, quality = 0.75): Promise<File> => {
   return new Promise((resolve) => {
     const img = new Image();
@@ -198,19 +192,19 @@ const compressImage = (file: File, maxDim = 1400, quality = 0.75): Promise<File>
   });
 };
 
-// ✅ v2: ลบ dream_card_image_url/description ออกจาก type union
-type ImageFieldName = 'life_schedule_image_url' | 'floating_chart_image_url';
-
 function FollowupContent() {
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
-  const followupId = params.id as string;
-  const urlPatientId = searchParams.get('patient_id') || '';
+  // ✅ v3: path id อาจเป็น followupId (edit) หรือ patientId (create) — ตัดสินใน init()
+  const pathId = params.id as string;
   const urlAppointmentId = searchParams.get('appointment_id') || '';
   const urlFrom = searchParams.get('from') || '';
-
-  const backUrl = urlFrom === 'care-pathway-dashboard' ? '/admin/care-pathway-dashboard' : '/admin/appointments/view';
+  const backUrl = urlFrom === 'care-pathway-dashboard'
+    ? '/admin/care-pathway-dashboard'
+    : urlFrom === 'care-pathway'
+      ? `/admin/patients/${resolvedPatientIdRef.current || ''}/care-pathway`
+      : '/admin/appointments/view';
 
   const [user, setUser] = useState<any>(null);
   const [userHospital, setUserHospital] = useState<UserHospital | null>(null);
@@ -218,7 +212,6 @@ function FollowupContent() {
   const [patient, setPatient] = useState<Patient | null>(null);
   const [coach, setCoach] = useState<Coach | null>(null);
   const [loading, setLoading] = useState(true);
-  const [autoLoading, setAutoLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState('');
@@ -255,8 +248,7 @@ function FollowupContent() {
   const [staffSearchTerm, setStaffSearchTerm] = useState('');
   const [isStaffDropdownOpen, setIsStaffDropdownOpen] = useState(false);
   const [scopeLabel, setScopeLabel] = useState('');
-
-  // ✅ v2: ลบ dream_card_state ทั้งหมดออก
+  const resolvedPatientIdRef = useRef<string>('');
 
   useEffect(() => {
     const userData = checkSession();
@@ -288,115 +280,88 @@ function FollowupContent() {
     return () => document.removeEventListener('mousedown', fn);
   }, []);
 
-  // ✅ โหลด followup ที่มีอยู่ (edit mode)
-  const loadExistingFollowup = useCallback(async () => {
-    if (!followupId) return;
-    try {
-      const { data, error } = await supabase.from('appointment_followups').select('*').eq('id', followupId).maybeSingle();
-      if (error) throw error;
-      if (data) {
-        setIsEditMode(true);
-        setExistingFollowup(data);
-        setFollowupDate(data.followup_date || new Date().toISOString().split('T')[0]);
-        setFollowupRound(data.followup_round || 1);
-        setWeight(data.weight?.toString() || '');
-        setWaistCircumference(data.waist_circumference?.toString() || '');
-        setBloodPressureSys(data.blood_pressure_sys?.toString() || '');
-        setBloodPressureDia(data.blood_pressure_dia?.toString() || '');
-        setBloodSugarDtx(data.blood_sugar_dtx?.toString() || '');
-        setConfidenceScore(data.confidence_score || 5);
-        setFollowupStatus(data.followup_status || 'excellent');
-        setSummary(data.summary || '');
-        setRecommendations(data.recommendations || '');
-        setAdaptationSummary(data.adaptation_summary || '');
-        setAdaptationObstacles(data.adaptation_obstacles || '');
-        setAdaptationOpportunities(data.adaptation_opportunities || '');
-        setFoodAmountStatus(data.food_amount_status || 'completed');
-        setFoodTypeStatus(data.food_type_status || 'completed');
-        setMovementStatus(data.movement_status || 'completed');
-        setLifeScheduleUrl(data.life_schedule_image_url || '');
-        setFloatingChartUrl(data.floating_chart_image_url || '');
-        setFloatingChartSummary(data.floating_chart_summary || '');
-        if (data.user_id) {
-          const p = await fetchPatientById(data.user_id);
-          if (p) {
-            const h = await fetchHospitalById(p.hospital_id || '');
-            const parent = h?.parent_id ? await fetchHospitalById(h.parent_id) : undefined;
-            const extras = await fetchUserExtras(p.id);
-            setPatient({ ...p, ...extras, hospital_name: h?.name, hospital_code: h?.code, hospital_type: h?.type, parent_hospital: parent });
-            const { ids, label } = computePatientNetwork({ ...p, hospital_name: h?.name, hospital_type: h?.type }, allHospitals);
-            setScopeLabel(label);
-            const list = await fetchCoachNetworkList(ids);
-            setNetworkCoaches(list);
-            if (data.coach_id) {
-              let found = list.find((c) => c.user_id === data.coach_id) || null;
-              if (!found) found = await fetchCoachByAnyId(data.coach_id);
-              if (found) {
-                setCoach(found);
-                setStaffSearchTerm(`${found.full_name_th}${found.specialization_th ? ` (${found.specialization_th})` : ''}`);
-              }
-            }
-          }
-        }
+  // ✅ v3: enrich + set patient/coach จาก patientId
+  const loadPatientContext = useCallback(async (pid: string, coachIdFromFollowup?: string | null) => {
+    const p = await fetchPatientById(pid);
+    if (!p) return false;
+    const h = await fetchHospitalById(p.hospital_id || '');
+    const parent = h?.parent_id ? await fetchHospitalById(h.parent_id) : undefined;
+    const extras = await fetchUserExtras(p.id);
+    const enriched: Patient = {
+      ...p, ...extras,
+      hospital_name: h?.name, hospital_code: h?.code, hospital_type: h?.type,
+      parent_hospital: parent,
+    };
+    setPatient(enriched);
+    resolvedPatientIdRef.current = pid;
+    const { ids, label } = computePatientNetwork(enriched, allHospitals);
+    setScopeLabel(label);
+    const list = await fetchCoachNetworkList(ids);
+    setNetworkCoaches(list);
+    const targetCoachId = coachIdFromFollowup || enriched.coach_id || '';
+    if (targetCoachId) {
+      let found = list.find((c) => c.user_id === targetCoachId) || null;
+      if (!found) found = await fetchCoachByAnyId(targetCoachId);
+      if (found) {
+        setCoach(found);
+        setStaffSearchTerm(`${found.full_name_th}${found.specialization_th ? ` (${found.specialization_th})` : ''}`);
       }
+    }
+    return true;
+  }, [allHospitals]);
+
+  // ✅ v3: init — query 2 ชั้น (followup id → patient id)
+  const init = useCallback(async () => {
+    if (!pathId || !allHospitals.length) return;
+    try {
+      // ชั้น 1: ลองหาเป็น followup id
+      const { data: fu, error: fuErr } = await supabase
+        .from('appointment_followups').select('*').eq('id', pathId).maybeSingle();
+      if (fuErr) console.warn('[init] followup query:', fuErr.message);
+      if (fu) {
+        setIsEditMode(true);
+        setExistingFollowup(fu);
+        setFollowupDate(fu.followup_date || new Date().toISOString().split('T')[0]);
+        setFollowupRound(fu.followup_round || 1);
+        setWeight(fu.weight?.toString() || '');
+        setWaistCircumference(fu.waist_circumference?.toString() || '');
+        setBloodPressureSys(fu.blood_pressure_sys?.toString() || '');
+        setBloodPressureDia(fu.blood_pressure_dia?.toString() || '');
+        setBloodSugarDtx(fu.blood_sugar_dtx?.toString() || '');
+        setConfidenceScore(fu.confidence_score ?? 5);
+        setFollowupStatus(fu.followup_status || 'excellent');
+        setSummary(fu.summary || '');
+        setRecommendations(fu.recommendations || '');
+        setAdaptationSummary(fu.adaptation_summary || '');
+        setAdaptationObstacles(fu.adaptation_obstacles || '');
+        setAdaptationOpportunities(fu.adaptation_opportunities || '');
+        setFoodAmountStatus(fu.food_amount_status || 'completed');
+        setFoodTypeStatus(fu.food_type_status || 'completed');
+        setMovementStatus(fu.movement_status || 'completed');
+        setLifeScheduleUrl(fu.life_schedule_image_url || '');
+        setFloatingChartUrl(fu.floating_chart_image_url || '');
+        setFloatingChartSummary(fu.floating_chart_summary || '');
+        await loadPatientContext(fu.user_id, fu.coach_id);
+        return;
+      }
+      // ชั้น 2: ไม่พบ followup → ลองหาเป็น patient id (create mode)
+      const ok = await loadPatientContext(pathId);
+      if (!ok) {
+        setError(`ไม่พบข้อมูล (id: ${pathId}) — ไม่ใช่ followup และไม่ใช่ผู้รับบริการ`);
+        return;
+      }
+      const { count } = await supabase.from('appointment_followups').select('*', { count: 'exact', head: true }).eq('user_id', pathId);
+      setFollowupRound((count || 0) + 1);
     } catch (e: any) {
-      console.error('❌ [loadExistingFollowup]', e);
+      console.error('❌ [init]', e);
       setError(e?.message || 'เกิดข้อผิดพลาดในการโหลดข้อมูล');
     }
-  }, [followupId, allHospitals]);
-
-  const runAutoSelect = useCallback(async () => {
-    const targetPatientId = urlPatientId || existingFollowup?.user_id;
-    if (!targetPatientId) { setError('ไม่พบ patient_id'); return; }
-    setAutoLoading(true); setError('');
-    try {
-      const p = await fetchPatientById(targetPatientId);
-      if (!p) { setError(`ไม่พบข้อมูลผู้รับบริการ (id: ${targetPatientId})`); return; }
-      const h = await fetchHospitalById(p.hospital_id || '');
-      const parent = h?.parent_id ? await fetchHospitalById(h.parent_id) : undefined;
-      const extras = await fetchUserExtras(p.id);
-      const enriched: Patient = {
-        ...p, ...extras,
-        hospital_name: h?.name, hospital_code: h?.code, hospital_type: h?.type,
-        parent_hospital: parent,
-      };
-      setPatient(enriched);
-
-      const { ids, label } = computePatientNetwork(enriched, allHospitals);
-      setScopeLabel(label);
-      const list = await fetchCoachNetworkList(ids);
-      setNetworkCoaches(list);
-
-      const targetCoachId = enriched.coach_id || '';
-      if (targetCoachId) {
-        let found = list.find((c) => c.user_id === targetCoachId) || null;
-        if (!found) found = await fetchCoachByAnyId(targetCoachId);
-        if (found) {
-          setCoach(found);
-          setStaffSearchTerm(`${found.full_name_th}${found.specialization_th ? ` (${found.specialization_th})` : ''}`);
-        }
-      }
-
-      if (!isEditMode) {
-        const { count } = await supabase.from('appointment_followups').select('*', { count: 'exact', head: true }).eq('user_id', enriched.id);
-        setFollowupRound((count || 0) + 1);
-      }
-    } catch (e: any) {
-      console.error('❌ [autoSelect]', e);
-      setError(e?.message || 'เกิดข้อผิดพลาด');
-    } finally {
-      setAutoLoading(false);
-    }
-  }, [urlPatientId, allHospitals, isEditMode, existingFollowup]);
+  }, [pathId, allHospitals, loadPatientContext]);
 
   useEffect(() => {
-    if (loading) return;
-    if (followupId) {
-      loadExistingFollowup();
-    } else if (urlPatientId) {
-      runAutoSelect();
-    }
-  }, [loading, followupId, urlPatientId, loadExistingFollowup, runAutoSelect]);
+    if (loading || !pathId) return;
+    void init();
+  }, [loading, pathId, init]);
 
   const addImages = (files: FileList | null, setter: React.Dispatch<React.SetStateAction<{ file: File; preview: string }[]>>) => {
     if (!files) return;
@@ -404,14 +369,6 @@ function FollowupContent() {
     if (valid.length > 1) { alert('แนบรูปได้ 1 ใบเท่านั้น'); return; }
     setter(prev => [...prev, ...valid.map(f => ({ file: f, preview: URL.createObjectURL(f) }))]);
   };
-
-  const removeImage = (idx: number, setter: React.Dispatch<React.SetStateAction<{ file: File; preview: string }[]>>) => {
-    setter(prev => {
-      URL.revokeObjectURL(prev[idx].preview);
-      return prev.filter((_, i) => i !== idx);
-    });
-  };
-
   const uploadImage = async (files: { file: File; preview: string }[], bucket: string, pathPrefix: string): Promise<string> => {
     if (files.length === 0) return '';
     setUploading(true);
@@ -428,7 +385,6 @@ function FollowupContent() {
     }
   };
 
-  // ✅ v2: ลบ dream_card ออกจาก handleSubmit
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!patient || !coach) { setError('กรุณาเลือกผู้รับบริการและผู้ดูแล'); return; }
@@ -466,10 +422,9 @@ function FollowupContent() {
         created_by: user?.id,
         updated_at: new Date().toISOString(),
       };
-
       let result;
-      if (isEditMode && followupId) {
-        result = await supabase.from('appointment_followups').update(record).eq('id', followupId);
+      if (isEditMode && pathId) {
+        result = await supabase.from('appointment_followups').update(record).eq('id', pathId);
       } else {
         result = await supabase.from('appointment_followups').insert(record);
       }
@@ -495,7 +450,6 @@ function FollowupContent() {
       </div>
     );
   }
-
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -545,14 +499,8 @@ function FollowupContent() {
             <button type="button" onClick={() => setError('')} className="ml-auto text-red-600"><X className="w-5 h-5" /></button>
           </div>
         )}
-        {autoLoading && (
-          <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center gap-3 text-blue-700 text-sm">
-            <Loader2 className="w-5 h-5 animate-spin" />
-            กำลังโหลดข้อมูลผู้รับบริการและผู้ดูแล...
-          </div>
-        )}
 
-        {/* ===== SECTION 1: ผู้รับบริการ ===== */}
+        {/* SECTION 1: ผู้รับบริการ */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <span className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center text-blue-600 text-sm font-bold">1</span>
@@ -587,13 +535,11 @@ function FollowupContent() {
               </div>
             </div>
           ) : (
-            <div className="text-center py-6 text-gray-500">
-              <p>ไม่พบข้อมูลผู้รับบริการ</p>
-            </div>
+            <div className="text-center py-6 text-gray-500"><p>ไม่พบข้อมูลผู้รับบริการ</p></div>
           )}
         </div>
 
-        {/* ===== SECTION 2: ผู้ดูแล ===== */}
+        {/* SECTION 2: ผู้ดูแล */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <span className="w-8 h-8 bg-purple-100 rounded-full flex items-center justify-center text-purple-600 text-sm font-bold">2</span>
@@ -608,9 +554,7 @@ function FollowupContent() {
                 <div>
                   <p className="text-xs font-semibold text-purple-600 mb-1">ผู้ดูแล</p>
                   <p className="text-lg font-bold text-gray-800">{coach.full_name_th}</p>
-                  {coach.hospital_name && (
-                    <p className="text-xs text-gray-600 mt-1">สังกัด: {coach.hospital_name}</p>
-                  )}
+                  {coach.hospital_name && <p className="text-xs text-gray-600 mt-1">สังกัด: {coach.hospital_name}</p>}
                 </div>
               </div>
             </div>
@@ -636,7 +580,7 @@ function FollowupContent() {
           )}
         </div>
 
-        {/* ===== SECTION 3: ข้อมูลการติดตาม ===== */}
+        {/* SECTION 3: ข้อมูลการติดตาม */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <span className="w-8 h-8 bg-orange-100 rounded-full flex items-center justify-center text-orange-600 text-sm font-bold">3</span>
@@ -699,7 +643,7 @@ function FollowupContent() {
           </div>
         </div>
 
-        {/* ===== SECTION 4: สรุปและคำแนะนำ ===== */}
+        {/* SECTION 4: สรุปและคำแนะนำ */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <span className="w-8 h-8 bg-green-100 rounded-full flex items-center justify-center text-green-600 text-sm font-bold">4</span>
@@ -719,7 +663,7 @@ function FollowupContent() {
           </div>
         </div>
 
-        {/* ===== SECTION 5: การปรับตัว ===== */}
+        {/* SECTION 5: การปรับตัว */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <span className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-600 text-sm font-bold">5</span>
@@ -746,7 +690,7 @@ function FollowupContent() {
           </div>
         </div>
 
-        {/* ===== SECTION 6: การปฏิบัติตามแผน ===== */}
+        {/* SECTION 6: การปฏิบัติตามแผน */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <span className="w-8 h-8 bg-pink-100 rounded-full flex items-center justify-center text-pink-600 text-sm font-bold">6</span>
@@ -780,7 +724,7 @@ function FollowupContent() {
           </div>
         </div>
 
-        {/* ===== SECTION 7: รูปภาพ (ลบ Dream Card แล้ว) ===== */}
+        {/* SECTION 7: รูปภาพ (ไม่มี Dream Card) */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <span className="w-8 h-8 bg-cyan-100 rounded-full flex items-center justify-center text-cyan-600 text-sm font-bold">7</span>
@@ -830,7 +774,7 @@ function FollowupContent() {
           </div>
         </div>
 
-        {/* ===== Submit ===== */}
+        {/* Submit */}
         <div className="flex gap-4 pt-4 pb-8">
           <button type="submit" disabled={submitting || !patient || !coach}
             className="flex-1 bg-gradient-to-r from-blue-600 to-cyan-600 text-white font-bold py-4 rounded-xl hover:from-blue-700 hover:to-cyan-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg">

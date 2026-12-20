@@ -1,14 +1,7 @@
 // app/admin/patients/[id]/care-pathway/page.tsx
-// ✅ v6 — 15 ธ.ค. 2569: สะอาด 100% (build ผ่าน) + แก้ 5 จุดตามเอกสาร + ตัด ➕ ซ้ำ + ผู้รับบริการ
-// ✅ 5 จุดที่แก้ (ตามเอกสารขอเปลี่ยนชื่อ):
-//    ข้อ 1: ไอคอนดูรายละเอียด/แก้ไข → เพิ่มข้อความใต้ไอคอน
-//    ข้อ 2: Badge "PAM: L4" → "ระดับความพร้อม: ระดับ 4" (L1แดง L2เหลือง L3น้ำเงิน L4เขียว L0เทา)
-//    ข้อ 3: หัวขั้น 1 "ทำแบบประเมิน PAM / PROMS" → "ทำแบบประเมินระดับความพร้อม"
-//    ข้อ 4: ข้อมูลประเมิน "PAM: 15 | Level: Champion | Zone: Green Zone" → "ระดับ 4 : มีความพร้อมสูงสุด"
-//    ข้อ 5: หัวข้อ "เส้นทางสุขภาพผู้ป่วย" → "การดูแลและติดตามรายบุคคล (Care Pathway)"
-//    + ปุ่มกลับ → "กลับภาพรวมการดูแลผู้รับบริการ"
-//    + "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
-//    + ตัด ➕ ซ้ำ (actionLabel ไม่มี ➕ เหลือ <Plus /> ตัวเดียว)
+// ✅ v7 — 20 ธ.ค. 2569: แบบ A — ขั้น 6 เปลี่ยน URL → /followup/{patientId}
+//    + แก้ artifact ทั้งหมด (supa base, fr om, L oader2, con st, = >, & &, first_nam e, defau lt)
+//    + เปลี่ยนคำศัพท์ตามเอกสาร (ผู้รับบริการ / ระดับความพร้อม)
 'use client';
 import { useEffect, useState, useCallback, Suspense } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -31,7 +24,7 @@ const formatThaiDate = (d: string | null | undefined) => {
 };
 
 // ============================================================
-// 🎨 Helpers — ระดับความพร้อม (ตามเอกสารข้อ 2)
+// 🎨 Helpers — ระดับความพร้อม (ตามเอกสาร)
 // ============================================================
 const readinessBadgeClass = (level?: string | null) => {
   switch (level) {
@@ -51,7 +44,6 @@ const readinessBadgeText = (level?: string | null) => {
     default: return 'ยังไม่ได้ประเมิน';
   }
 };
-// ✅ ข้อ 4: ข้อความเต็มสำหรับข้อมูลการประเมิน
 const readinessLevelFullText = (level?: string | null) => {
   switch (level) {
     case 'L4': return 'ระดับ 4 : มีความพร้อมสูงสุด';
@@ -87,12 +79,11 @@ interface CareStage {
 }
 
 // ============================================================
-// 🗺️ STAGE_META — actionLabel ตัด ➕ ออก (JSX มี <Plus /> แล้ว)
+// 🗺️ STAGE_META — ✅ v7: ขั้น 6 เปลี่ยน URL → /followup/{patientId}
 // ============================================================
 const STAGE_META = [
   {
     id: 'self', no: 1, title: 'รู้จักตัวเอง',
-    // ✅ ข้อ 3: เปลี่ยน "PAM / PROMS" → "ระดับความพร้อม"
     description: 'ทำแบบประเมินระดับความพร้อม — แจ้งจำนวนครั้งที่ทำแล้ว และเพิ่มรอบใหม่ได้',
     icon: UserCheck,
     actionLabel: 'เพิ่มรอบทำแบบประเมิน',
@@ -111,7 +102,6 @@ const STAGE_META = [
   },
   {
     id: 'oneday', no: 3, title: 'ชีวิต 1 วันของฉัน',
-    // ✅ ขั้น 3: PAM Level → ระดับความพร้อม
     description: 'สรุปกิจวัตรรายวันที่ผู้รับบริการบันทึก แยกตามระดับความพร้อม (ระดับ 2/3 หรือ 4)',
     icon: Activity,
     actionLabel: 'ดูสรุปชีวิต 1 วัน',
@@ -142,7 +132,8 @@ const STAGE_META = [
     description: 'การตามผลต่อเนื่อง — บันทึกน้ำหนัก ความดัน น้ำตาล ความมั่นใจ และแผนปฏิบัติ',
     icon: FileText,
     actionLabel: 'บันทึกการติดตามผล',
-    actionUrl: (p: string) => `/admin/appointments/followup/new?patient_id=${p}`,
+    // ✅ v7 แบบ A: เปลี่ยนจาก /followup/new?patient_id=X → /followup/{patientId}
+    actionUrl: (p: string) => `/admin/appointments/followup/${p}?from=care-pathway`,
     historyLabel: 'ดูประวัติการติดตามผล',
     historyUrl: (p: string) => `/admin/patients/${p}/followup-history?from=care-pathway`,
   },
@@ -154,7 +145,7 @@ const STATUS_UI: Record<StageStatus, { label: string; badge: string; circle: str
 };
 
 // ============================================================
-// 🏗️ buildStages — คำนวณสถานะแต่ละขั้นจากข้อมูลจริง
+// 🏗️ buildStages
 // ============================================================
 function buildStages(
   screenings: any[],
@@ -169,7 +160,6 @@ function buildStages(
       key: `scr-${s.id ?? i}`,
       date: s.screening_date,
       title: `แบบประเมินครั้งที่ ${i + 1}`,
-      // ✅ ข้อ 4: "ระดับ 4 : มีความพร้อมสูงสุด" (แทน PAM/Level/Zone)
       detail: readinessLevelFullText(s.pam_level_result),
     })),
     dream: dreams.map((d, i) => ({
@@ -269,16 +259,16 @@ function buildStages(
 }
 
 // ============================================================
-// 🖥️ CarePathwayContent — ส่วนหลักของหน้า
+// 🖥️ CarePathwayContent
 // ============================================================
 function CarePathwayContent() {
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
   const patientId = params.id as string;
-
   const fromParam = searchParams.get('from');
   const [fromSource, setFromSource] = useState<string>('patients');
+
   useEffect(() => {
     if (fromParam) {
       sessionStorage.setItem('care_pathway_from', fromParam);
@@ -473,7 +463,6 @@ function CarePathwayContent() {
                 <Route className="w-5 h-5 text-indigo-600" />
               </div>
               <div>
-                {/* ✅ ข้อ 5: เปลี่ยนหัวข้อ */}
                 <h1 className="text-2xl font-bold text-gray-800">การดูแลและติดตามรายบุคคล (Care Pathway)</h1>
                 <p className="text-sm text-gray-500">แต่ละขั้นชี้ไปทำกิจกรรมของตัวเอง — ทำซ้ำได้</p>
               </div>
@@ -494,7 +483,6 @@ function CarePathwayContent() {
               <div className="flex flex-wrap gap-2 mt-2 text-xs">
                 <span className="px-2 py-1 bg-gray-100 rounded-full">HN: {patient.hospital_number || '-'}</span>
                 <span className="px-2 py-1 bg-gray-100 rounded-full font-mono">ID: {patient.users?.id_card || '-'}</span>
-                {/* ✅ ข้อ 2+5: PAM → ระดับความพร้อม */}
                 <span className={`px-2 py-1 rounded-full font-semibold ${readinessBadgeClass(patient.pam_level)}`}>
                   ระดับความพร้อม: {readinessBadgeText(patient.pam_level)}
                 </span>
@@ -518,7 +506,6 @@ function CarePathwayContent() {
                 </span>
               </div>
             </div>
-            {/* ✅ ข้อ 1: เพิ่มข้อความใต้ไอคอน */}
             <div className="flex gap-3">
               <button
                 onClick={() => router.push(`/admin/patients/${patient.id}`)}
@@ -615,7 +602,6 @@ function CarePathwayContent() {
                           {stage.events.map((ev) => (
                             <div key={ev.key} className="bg-white rounded-lg border p-3">
                               <p className="text-sm font-medium text-gray-800">{ev.title}</p>
-                              {/* ✅ ข้อ 4: "ระดับ 4 : มีความพร้อมสูงสุด" */}
                               <p className="text-xs text-gray-500">{ev.detail}</p>
                               <p className="text-xs text-blue-600 mt-0.5 flex items-center gap-1">
                                 <Clock className="w-3 h-3" />
@@ -654,7 +640,7 @@ function CarePathwayContent() {
 }
 
 // ============================================================
-// 🎁 Default Export — ห่อด้วย Suspense
+// 🎁 Default Export — Suspense
 // ============================================================
 export default function CarePathwayPage() {
   return (

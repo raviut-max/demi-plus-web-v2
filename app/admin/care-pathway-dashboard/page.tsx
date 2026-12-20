@@ -1,7 +1,7 @@
 // app/admin/care-pathway-dashboard/page.tsx
-// ✅ v6 — 15 ธ.ค. 2569: แก้ "โหลดวน" — เพิ่ม error fallback + timeout guard 20s
-//    + ไม่มี artifact (select('*') ทุกจุด), ไม่มี space ผิดที่ → build ผ่าน
-//    + ฟีเจอร์ครบ: saveNavState / clamp / ระดับความพร้อม L1-4 / สถานะการดูแล / ความก้าวหน้า 6 ขั้นตอน / ผู้รับบริการ
+// ✅ v7 — 20 ธ.ค. 2569: แบบ A — เปลี่ยน URL ปุ่ม "ติดตาม" → /followup/{patient_id}
+//    + แก้ artifact ทั้งหมด (select('*'), &&, =>, const, Loader2, Math.ceil)
+//    + คงฟีเจอร์ v6: timeout guard, error fallback, readiness badge, care status, progress dots
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -36,7 +36,7 @@ interface UpcomingAppointment {
   coach_id: string | null; coach_name: string | null; days_until: number;
 }
 const PAGE_SIZE = 10;
-const LOAD_TIMEOUT_MS = 20000; // ✅ v6: กันโหลดวน — เกิน 20 วิ = error
+const LOAD_TIMEOUT_MS = 20000;
 
 // ===== badge ระดับความพร้อม =====
 const readinessBadgeClass = (level?: string | null) => {
@@ -178,7 +178,7 @@ export default function CarePathwayDashboardPage() {
   const [user, setUser] = useState<any>(null);
   const [userHospital, setUserHospital] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(''); // ✅ v6 ใหม่
+  const [loadError, setLoadError] = useState('');
   const [overdueLoading, setOverdueLoading] = useState(false);
   const [upcomingLoading, setUpcomingLoading] = useState(false);
   const [stats, setStats] = useState({
@@ -199,7 +199,7 @@ export default function CarePathwayDashboardPage() {
   const [scope, setScope] = useState<'all' | 'mine'>(savedNav?.scope ?? 'all');
   const [hospitalIds, setHospitalIds] = useState<string[]>([]);
   const [isSuper, setIsSuper] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0); // ✅ v6: ปุ่มลองใหม่
+  const [reloadKey, setReloadKey] = useState(0);
 
   const saveNavState = () => {
     try {
@@ -207,7 +207,6 @@ export default function CarePathwayDashboardPage() {
     } catch { /* ignore */ }
   };
 
-  // ✅ v6: AUTH — ห่อ try/catch กัน throw แล้ว loading ค้าง
   useEffect(() => {
     try {
       const userData = checkSession();
@@ -334,7 +333,6 @@ export default function CarePathwayDashboardPage() {
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
-    // ✅ v6: timeout guard — เกิน 20 วิ ยัง loading = error
     timeoutRef.current = setTimeout(() => {
       if (!cancelled) {
         setLoadError('โหลดข้อมูลเกิน 20 วินาที — กรุณากดลองใหม่');
@@ -400,7 +398,6 @@ export default function CarePathwayDashboardPage() {
     );
   }
 
-  // ✅ v6: error state แทน spinner ตลอด
   if (loadError) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -525,7 +522,8 @@ export default function CarePathwayDashboardPage() {
                           <td className="px-6 py-3 text-center"><span className="px-2 py-1 bg-cyan-100 text-cyan-700 rounded-full text-xs font-medium">{new Date(a.appointment_date).toLocaleDateString('th-TH')}</span></td>
                           <td className="px-6 py-3 text-center"><span className={`px-2 py-1 rounded-full text-xs font-bold ${a.days_until <= 1 ? 'bg-red-100 text-red-700' : a.days_until <= 3 ? 'bg-orange-100 text-orange-700' : 'bg-cyan-100 text-cyan-700'}`}>{a.days_until === 0 ? 'วันนี้!' : `${a.days_until} วัน`}</span></td>
                           <td className="px-6 py-3 text-center">
-                            <button onClick={() => { saveNavState(); router.push(`/admin/appointments/followup/new?patient_id=${a.patient_id}&appointment_id=${a.appointment_id}`); }} className="inline-flex items-center gap-1 px-3 py-1.5 bg-cyan-500 text-white rounded-lg text-xs hover:bg-cyan-600 transition-colors">
+                            {/* ✅ v7: เปลี่ยน URL → /followup/{patient_id}?appointment_id=... */}
+                            <button onClick={() => { saveNavState(); router.push(`/admin/appointments/followup/${a.patient_id}?appointment_id=${a.appointment_id}&from=care-pathway-dashboard`); }} className="inline-flex items-center gap-1 px-3 py-1.5 bg-cyan-500 text-white rounded-lg text-xs hover:bg-cyan-600 transition-colors">
                               <Clock className="w-3 h-3" /> ติดตาม
                             </button>
                           </td>

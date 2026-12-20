@@ -1,7 +1,6 @@
 // app/admin/patients/[id]/page.tsx
 // ✅ v2 — 16 ธ.ค. 2569: เปลี่ยน "ผู้ป่วย"→"ผู้รับบริการ" + "PAM Level"→"ระดับความพร้อม"
-// ✅ ใช้ readinessBadgeClass/Text helper (สีตามเอกสาร: L1แดง L2เหลือง L3น้ำเงิน L4เขียว)
-// ✅ แก้ syntax errors ทั้งหมด
+// ✅ ใช้ readinessBadgeClass/Text helper (สีตามเอกสาร)
 // ✅ คงฟีเจอร์เดิมครบ: ข้อมูลส่วนตัว, สถิติ, ลิงก์ไปหน้าย่อยทั้งหมด
 'use client';
 import { useEffect, useState, Suspense } from 'react';
@@ -9,10 +8,8 @@ import { useRouter, useParams, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase/client';
 import {
   checkSession,
-  logout,
   isSuperAdmin,
   getAccessibleHospitalIds,
-  getUserHospitalInfo,
 } from '@/lib/supabase/queries';
 import {
   ArrowLeft, User, Phone, Mail, Calendar, MapPin, Edit,
