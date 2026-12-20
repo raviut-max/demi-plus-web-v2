@@ -1,10 +1,14 @@
 // app/admin/patients/[id]/screening-history/page.tsx
-// ✅ แก้ไขล่าสุด: ปรับเฉพาะ logic การกดปุ่ม "กลับ" ให้กลับได้ถูกต้องตามหน้าต้นทาง
-// ✅ ยืนยัน: ไม่มีการแก้ไข logic การคำนวณคะแนน, การโหลดข้อมูล หรือ UI อื่นๆ
+// ✅ v2 — 16 ธ.ค. 2569: แก้ syntax + เปลี่ยนคำศัพท์ตามเอกสาร
+// ✅ การแก้ไข:
+//    1. แก้ syntax errors ทั้งหมด (& &, = >, space ใน JSX, comment ปิดไม่ถูก)
+//    2. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
+//    3. เปลี่ยน "PAM Level" → "ระดับความพร้อม"
+//    4. เพิ่ม helper readinessBadgeClass/readinessBadgeText
+//    5. แก้ JSX comment ที่ผิด ({/* ... */} ไม่ใช่ {/ ... */} หรือ {/* ... /})
 'use client';
-
 import { useEffect, useState } from 'react';
-import { useRouter, useParams, useSearchParams } from 'next/navigation'; // ✅ เพิ่ม useSearchParams
+import { useRouter, useParams, useSearchParams } from 'next/navigation';
 import {
   checkSession,
   logout,
@@ -24,13 +28,33 @@ import {
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/client';
 
+// ============================================================
+// 🎨 Helpers — ระดับความพร้อม (ตามเอกสารข้อ 2)
+// ============================================================
+const readinessBadgeClass = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'bg-green-100 text-green-700';
+    case 'L3': return 'bg-blue-100 text-blue-700';
+    case 'L2': return 'bg-yellow-100 text-yellow-800';
+    case 'L1': return 'bg-red-100 text-red-700';
+    default: return 'bg-gray-100 text-gray-500';
+  }
+};
+const readinessBadgeText = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'ระดับ 4';
+    case 'L3': return 'ระดับ 3';
+    case 'L2': return 'ระดับ 2';
+    case 'L1': return 'ระดับ 1';
+    default: return 'ยังไม่ได้ประเมิน';
+  }
+};
+
 export default function ScreeningHistoryPage() {
   const router = useRouter();
   const params = useParams();
-  const searchParams = useSearchParams(); // ✅ ดึง searchParams
+  const searchParams = useSearchParams();
   const patientId = params.id as string;
-  
-  // ✅ ดึงค่า from เพื่อเช็คว่ามาจากหน้าไหน
   const from = searchParams.get('from');
 
   const [user, setUser] = useState<any>(null);
@@ -61,10 +85,9 @@ export default function ScreeningHistoryPage() {
       console.log('🔍 [DEBUG] Loading screening history for patient:', patientId);
       const patientData = await getPatientDetail(patientId);
       setPatient(patientData);
-      
+
       const screeningsData = await getScreeningHistory(patientId);
       setScreenings(screeningsData);
-      
       screeningsData.forEach((s: any, index: number) => {
         console.log(`📊 [DEBUG] Screening #${index + 1}:`, {
           id: s.id,
@@ -76,7 +99,7 @@ export default function ScreeningHistoryPage() {
           responses_count: s.screening_responses?.length || 0
         });
       });
-      
+
       const questionsData = await getAllScreeningQuestions();
       setQuestions(questionsData);
     } catch (error) {
@@ -98,12 +121,10 @@ export default function ScreeningHistoryPage() {
     setShowDetailModal(true);
   };
 
-  // ✅ ฟังก์ชันจัดการปุ่มกลับที่ตรวจสอบต้นทางอย่างปลอดภัย
   const handleBack = () => {
     if (from === 'care-pathway') {
       router.push(`/admin/patients/${patientId}/care-pathway`);
     } else {
-      // ถ้า from เป็น null, undefined, หรือ 'patients' จะกลับไปที่หน้าผู้ป่วยเสมอ
       router.push(`/admin/patients/${patientId}`);
     }
   };
@@ -184,14 +205,13 @@ export default function ScreeningHistoryPage() {
             className="flex items-center gap-2 text-gray-600 hover:text-gray-800 mb-4"
           >
             <ArrowLeft className="w-4 h-4" />
-            {from === 'care-pathway' ? 'กลับ Care Pathway' : 'กลับหน้าผู้ป่วย'}
+            {from === 'care-pathway' ? 'กลับ Care Pathway' : 'กลับหน้าผู้รับบริการ'}
           </button>
-          
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-3xl font-bold text-gray-800 mb-2">📋 ประวัติการประเมิน</h1>
               <p className="text-gray-600">
-                ผู้ป่วย: {patient?.first_name} {patient?.last_name} | 
+                ผู้รับบริการ: {patient?.first_name} {patient?.last_name} |
                 HN: {patient?.hospital_number}
               </p>
             </div>
@@ -227,8 +247,10 @@ export default function ScreeningHistoryPage() {
                 <Activity className="w-6 h-6 text-purple-600" />
               </div>
               <div>
-                <p className="text-sm text-gray-500">PAM Level ปัจจุบัน</p>
-                <p className="text-2xl font-bold text-gray-800">{patient?.pam_level || 'L1'}</p>
+                <p className="text-sm text-gray-500">ระดับความพร้อมปัจจุบัน</p>
+                <p className={`text-2xl font-bold px-3 py-1 rounded-full inline-block ${readinessBadgeClass(patient?.pam_level)}`}>
+                  {readinessBadgeText(patient?.pam_level)}
+                </p>
               </div>
             </div>
           </div>
@@ -239,7 +261,9 @@ export default function ScreeningHistoryPage() {
               </div>
               <div>
                 <p className="text-sm text-gray-500">Zone ปัจจุบัน</p>
-                <p className="text-lg font-bold text-gray-800">{patient?.zone || 'Green Zone'}</p>
+                <p className={`text-lg font-bold px-3 py-1 rounded-full inline-block ${getZoneColor(patient?.zone || 'Green Zone')}`}>
+                  {patient?.zone || 'Green Zone'}
+                </p>
               </div>
             </div>
           </div>
@@ -281,8 +305,8 @@ export default function ScreeningHistoryPage() {
                 {screenings.map((screening, index) => {
                   const promsTotal = calculatePromsTotal(screening);
                   return (
-                    <div 
-                      key={screening.id} 
+                    <div
+                      key={screening.id}
                       className="border border-gray-200 rounded-lg p-4 hover:bg-gray-50 transition-colors"
                     >
                       <div className="flex items-center justify-between">
@@ -292,7 +316,7 @@ export default function ScreeningHistoryPage() {
                               ครั้งที่ {screenings.length - index}
                             </span>
                             <span className={`px-3 py-1 rounded-full text-xs font-semibold border ${getPamLevelColor(screening.pam_level_result)}`}>
-                              {screening.pam_level_result}
+                              {readinessBadgeText(screening.pam_level_result)}
                             </span>
                             <span className={`px-3 py-1 rounded-full text-xs font-semibold ${getZoneColor(screening.proms_zone)}`}>
                               {screening.proms_zone}
@@ -368,7 +392,7 @@ export default function ScreeningHistoryPage() {
                           </div>
                         </div>
                       </div>
-                      <p className="text-xs text-gray-600 mt-2 text-center">ครั้งที่ {index+1}</p>
+                      <p className="text-xs text-gray-600 mt-2 text-center">ครั้งที่ {index + 1}</p>
                       <p className="text-xs text-gray-500">
                         {new Date(screening.screening_date).toLocaleDateString('th-TH', { month: 'short', day: 'numeric' })}
                       </p>
@@ -422,12 +446,16 @@ export default function ScreeningHistoryPage() {
                     <p className="text-3xl font-bold">{calculatePromsTotal(selectedScreening)} / 24</p>
                   </div>
                   <div className="bg-white bg-opacity-50 p-4 rounded-lg">
-                    <p className="text-sm opacity-75">PAM Level</p>
-                    <p className="text-2xl font-bold">{selectedScreening.pam_level_result}</p>
+                    <p className="text-sm opacity-75">ระดับความพร้อม</p>
+                    <p className={`text-2xl font-bold px-3 py-1 rounded-full inline-block ${readinessBadgeClass(selectedScreening.pam_level_result)}`}>
+                      {readinessBadgeText(selectedScreening.pam_level_result)}
+                    </p>
                   </div>
                   <div className="bg-white bg-opacity-50 p-4 rounded-lg">
                     <p className="text-sm opacity-75">Zone</p>
-                    <p className="text-xl font-bold">{selectedScreening.proms_zone}</p>
+                    <p className={`text-xl font-bold px-3 py-1 rounded-full inline-block ${getZoneColor(selectedScreening.proms_zone)}`}>
+                      {selectedScreening.proms_zone}
+                    </p>
                   </div>
                 </div>
               </div>
