@@ -105,7 +105,7 @@ export default function FollowupHistoryPage() {
 
   const handleNewFollowup = () => {
     if (hasUnfollowedAppointment && latestAppointmentId) {
-      router.push(`/admin/appointments/followup/${latestAppointmentId}?patient_id=${patientId}`);
+      router.push(`/admin/appointments/followup/${patientId}?appointment_id=${latestAppointmentId}&from=followup-history`);
     } else {
       const confirmCreate = confirm(
         'คุณต้องการบันทึกข้อมูลการติดตาม (ก่อนนัดหมาย) ตอนนี้เลยหรือไม่?\n\n' +

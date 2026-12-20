@@ -685,7 +685,7 @@ export default function PatientAppointmentsPage() {
                           <div className="flex items-center gap-2 flex-wrap">
                             {needsFollowup && (
                               <button
-                                onClick={() => router.push(`/admin/appointments/followup/${appointment.id}?patient_id=${patientId}`)}
+                                onClick={() => router.push(`/admin/appointments/followup/${patientId}?appointment_id=${appointment.id}&from=patient-appointments`)}
                                 className="flex items-center gap-1 px-3 py-1.5 bg-purple-500 text-white text-sm rounded-lg hover:bg-purple-600 transition-colors font-medium"
                                 title="บันทึกผลการติดตาม"
                               >
