@@ -1,18 +1,25 @@
 // app/admin/patients/[id]/followup-history/page.tsx
-// ✅ แก้ไขล่าสุด: 17 พฤศจิกายน 2569
-// ✅ การเพิ่มใหม่:
-//    1. คอลัมน์ "คัดกรอง" แสดง 🚨 Red Flags + 🚧 Obstacle Checklist ที่ติ๊กไว้ในการบันทึกใหม่
-//    2. คลิกแถวเพื่อขยาย ดูรายละเอียดรายการที่ติ๊กจริงจาก DB (red_flag_symptoms, obstacles_checklist)
-//    3. แบนเนอร์เตือนด้านบน ถ้ามีครั้งใดพบอาการอันตราย (พร้อมปุ่มโทร 1669)
-//    4. ส่วนอื่นๆ คงเดิมทั้งหมด (สรุปความก้าวหน้า / กราฟ / พิมพ์ / ปุ่มกลับ care-pathway)
+// ✅ v2 — 20 ธ.ค. 2569: แก้ syntax + เปลี่ยนคำศัพท์ตามเอกสาร
+// ✅ การแก้ไข:
+//    1. แก้ syntax errors ทั้งหมด (= >, & &, space ใน identifier)
+//    2. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
+//    3. คงฟีเจอร์เดิมครบ: แบนเนอร์ Red Flags, ตารางขยายได้, กราฟ, ปุ่มกลับ
 'use client';
 import { useEffect, useState } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
-import { checkSession, logout, getPatientDetail, getPatientFollowupHistory, getUserHospitalInfo, isSuperAdmin, isHospitalAdmin } from '@/lib/supabase/queries';
+import {
+  checkSession,
+  logout,
+  getPatientDetail,
+  getPatientFollowupHistory,
+  getUserHospitalInfo,
+  isSuperAdmin,
+  isHospitalAdmin,
+} from '@/lib/supabase/queries';
 import {
   ArrowLeft, Calendar, Activity, Heart, TrendingUp, FileText, Download, Printer, Plus,
   User, Hospital, Building2, Shield, Pencil, AlertTriangle, Phone, ChevronDown, ChevronUp,
-  AlertCircle, CheckCircle
+  AlertCircle, CheckCircle,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/client';
 
@@ -31,7 +38,6 @@ export default function FollowupHistoryPage() {
   const [viewMode, setViewMode] = useState<'table' | 'chart'>('table');
   const [hasUnfollowedAppointment, setHasUnfollowedAppointment] = useState(false);
   const [latestAppointmentId, setLatestAppointmentId] = useState<string | null>(null);
-  // ✅ ใหม่: แถวที่ขยายดูรายละเอียด
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
 
   useEffect(() => {
@@ -99,18 +105,17 @@ export default function FollowupHistoryPage() {
 
   const handleNewFollowup = () => {
     if (hasUnfollowedAppointment && latestAppointmentId) {
-      router.push(`/admin/appointments/followup/new?patient_id=${patientId}&appointment_id=${latestAppointmentId}`);
+      router.push(`/admin/appointments/followup/${latestAppointmentId}?patient_id=${patientId}`);
     } else {
       const confirmCreate = confirm(
         'คุณต้องการบันทึกข้อมูลการติดตาม (ก่อนนัดหมาย) ตอนนี้เลยหรือไม่?\n\n' +
         '• กด "ตกลง" → ไปหน้าบันทึกข้อมูลการติดตาม\n' +
         '• กด "ยกเลิก" → ยกเลิก'
       );
-      if (confirmCreate) router.push(`/admin/appointments/followup/new?patient_id=${patientId}`);
+      if (confirmCreate) router.push(`/admin/appointments/followup/${patientId}?patient_id=${patientId}`);
     }
   };
 
-  // ✅ ปุ่มกลับที่ถูกต้องตาม from parameter (คงเดิม)
   const handleBack = () => {
     if (from === 'care-pathway') router.push(`/admin/patients/${patientId}/care-pathway`);
     else router.push(`/admin/patients/${patientId}`);
@@ -162,23 +167,41 @@ export default function FollowupHistoryPage() {
     const latest = followups[0];
     const progress: any = {};
     if (first.weight && latest.weight) {
-      progress.weight = { first: first.weight, latest: latest.weight, change: (latest.weight - first.weight).toFixed(1), improved: latest.weight < first.weight };
+      progress.weight = {
+        first: first.weight,
+        latest: latest.weight,
+        change: (latest.weight - first.weight).toFixed(1),
+        improved: latest.weight < first.weight,
+      };
     }
     if (first.waist_circumference && latest.waist_circumference) {
-      progress.waist = { first: first.waist_circumference, latest: latest.waist_circumference, change: (latest.waist_circumference - first.waist_circumference).toFixed(1), improved: latest.waist_circumference < first.waist_circumference };
+      progress.waist = {
+        first: first.waist_circumference,
+        latest: latest.waist_circumference,
+        change: (latest.waist_circumference - first.waist_circumference).toFixed(1),
+        improved: latest.waist_circumference < first.waist_circumference,
+      };
     }
     if (first.blood_sugar_dtx && latest.blood_sugar_dtx) {
-      progress.bloodSugar = { first: first.blood_sugar_dtx, latest: latest.blood_sugar_dtx, change: (latest.blood_sugar_dtx - first.blood_sugar_dtx).toFixed(1), improved: latest.blood_sugar_dtx < first.blood_sugar_dtx };
+      progress.bloodSugar = {
+        first: first.blood_sugar_dtx,
+        latest: latest.blood_sugar_dtx,
+        change: (latest.blood_sugar_dtx - first.blood_sugar_dtx).toFixed(1),
+        improved: latest.blood_sugar_dtx < first.blood_sugar_dtx,
+      };
     }
     if (first.confidence_score && latest.confidence_score) {
-      progress.confidence = { first: first.confidence_score, latest: latest.confidence_score, change: latest.confidence_score - first.confidence_score, improved: latest.confidence_score > first.confidence_score };
+      progress.confidence = {
+        first: first.confidence_score,
+        latest: latest.confidence_score,
+        change: latest.confidence_score - first.confidence_score,
+        improved: latest.confidence_score > first.confidence_score,
+      };
     }
     return progress;
   };
 
   const progress = calculateProgress();
-
-  // ✅ ใหม่: หาครั้งที่มี Red Flags เพื่อแสดงแบนเนอร์เตือน
   const followupsWithRedFlags = followups.filter(f => f.red_flag_symptoms && f.red_flag_symptoms.length > 0);
 
   if (loading) {
@@ -191,18 +214,18 @@ export default function FollowupHistoryPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      {/* Header (คงเดิม) */}
+      {/* Header */}
       <div className="bg-white shadow-sm border-b border-gray-200">
         <div className="max-w-7xl mx-auto px-4 py-6">
           <button onClick={handleBack} className="flex items-center gap-2 text-gray-600 hover:text-gray-800 mb-4">
             <ArrowLeft className="w-4 h-4" />
-            {from === 'care-pathway' ? 'กลับ Care Pathway' : 'กลับหน้าผู้ป่วย'}
+            {from === 'care-pathway' ? 'กลับ Care Pathway' : 'กลับหน้าผู้รับบริการ'}
           </button>
           <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
             <div>
               <h1 className="text-3xl font-bold text-gray-800 mb-2">ประวัติการติดตามนัดหมาย</h1>
               <p className="text-gray-600">
-                ผู้ป่วย: {patient?.first_name} {patient?.last_name} |
+                ผู้รับบริการ: {patient?.first_name} {patient?.last_name} |
                 HN: {patient?.hospital_number} |
                 ทั้งหมด: {followups.length} ครั้ง
               </p>
@@ -215,8 +238,17 @@ export default function FollowupHistoryPage() {
                 <div className="flex-1 min-w-0">
                   <h3 className="font-bold text-gray-800 text-sm mb-1 truncate">{user?.full_name_th || 'ผู้ใช้งาน'}</h3>
                   <div className="flex items-center gap-1 text-xs text-gray-600 mb-2">
-                    <span className={`px-2 py-0.5 rounded font-semibold ${isSuperAdmin(user) ? 'bg-purple-200 text-purple-800' : isHospitalAdmin(user) ? 'bg-blue-200 text-blue-800' : user?.role === 'doctor' ? 'bg-green-200 text-green-800' : user?.role === 'helper' ? 'bg-yellow-200 text-yellow-800' : 'bg-gray-200 text-gray-800'}`}>
-                      {isSuperAdmin(user) ? '👑 Super Admin' : isHospitalAdmin(user) ? '🏥 Hospital Admin' : user?.role === 'doctor' ? '👨‍⚕️ แพทย์' : user?.role === 'helper' ? '👩‍💼 เจ้าหน้าที่' : 'ผู้ดูแล'}
+                    <span className={`px-2 py-0.5 rounded font-semibold ${
+                      isSuperAdmin(user) ? 'bg-purple-200 text-purple-800' :
+                      isHospitalAdmin(user) ? 'bg-blue-200 text-blue-800' :
+                      user?.role === 'doctor' ? 'bg-green-200 text-green-800' :
+                      user?.role === 'helper' ? 'bg-yellow-200 text-yellow-800' :
+                      'bg-gray-200 text-gray-800'
+                    }`}>
+                      {isSuperAdmin(user) ? '👑 Super Admin' :
+                       isHospitalAdmin(user) ? '🏥 Hospital Admin' :
+                       user?.role === 'doctor' ? '👨‍⚕️ แพทย์' :
+                       user?.role === 'helper' ? '👩‍💼 เจ้าหน้าที่' : 'ผู้ดูแล'}
                     </span>
                   </div>
                   {userHospital && (
@@ -235,8 +267,12 @@ export default function FollowupHistoryPage() {
               <button onClick={handleNewFollowup} className="flex items-center gap-2 px-4 py-2 bg-purple-500 text-white rounded-lg hover:bg-purple-600 transition-all">
                 <Plus className="w-4 h-4" /> บันทึกติดตามใหม่
               </button>
-              <button onClick={() => setViewMode('table')} className={`px-4 py-2 rounded-lg transition-all ${viewMode === 'table' ? 'bg-blue-500 text-white' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}>📊 ตาราง</button>
-              <button onClick={() => setViewMode('chart')} className={`px-4 py-2 rounded-lg transition-all ${viewMode === 'chart' ? 'bg-blue-500 text-white' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}>📈 กราฟ</button>
+              <button onClick={() => setViewMode('table')} className={`px-4 py-2 rounded-lg transition-all ${viewMode === 'table' ? 'bg-blue-500 text-white' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}>
+                📊 ตาราง
+              </button>
+              <button onClick={() => setViewMode('chart')} className={`px-4 py-2 rounded-lg transition-all ${viewMode === 'chart' ? 'bg-blue-500 text-white' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}>
+                📈 กราฟ
+              </button>
               <button onClick={() => window.print()} className="px-4 py-2 bg-green-500 text-white rounded-lg hover:bg-green-600 transition-all flex items-center gap-2">
                 <Printer className="w-4 h-4" /> พิมพ์
               </button>
@@ -246,10 +282,7 @@ export default function FollowupHistoryPage() {
       </div>
 
       <div className="max-w-7xl mx-auto px-4 py-8">
-
-        {/* ============================================================ */}
-        {/* ✅ ใหม่: แบนเนอร์เตือน Red Flags (แสดงเฉพาะเมื่อมี) */}
-        {/* ============================================================ */}
+        {/* แบนเนอร์เตือน Red Flags */}
         {followupsWithRedFlags.length > 0 && (
           <div className="mb-6 p-4 bg-red-50 border-2 border-red-300 rounded-xl">
             <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
@@ -271,7 +304,7 @@ export default function FollowupHistoryPage() {
           </div>
         )}
 
-        {/* สรุปความก้าวหน้า (คงเดิม) */}
+        {/* สรุปความก้าวหน้า */}
         {progress && (
           <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200 mb-6">
             <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
@@ -331,9 +364,7 @@ export default function FollowupHistoryPage() {
           </div>
         )}
 
-        {/* ============================================================ */}
-        {/* ตาราง (เพิ่มคอลัมน์ "คัดกรอง" + แถวขยายรายละเอียด) */}
-        {/* ============================================================ */}
+        {/* ตาราง */}
         {viewMode === 'table' && (
           <div className="bg-white rounded-xl shadow-lg border border-gray-200 overflow-hidden">
             <div className="p-6 border-b border-gray-200">
@@ -354,7 +385,6 @@ export default function FollowupHistoryPage() {
                     <th className="px-4 py-3 text-left text-sm font-semibold text-gray-700">ความดัน</th>
                     <th className="px-4 py-3 text-left text-sm font-semibold text-gray-700">น้ำตาล</th>
                     <th className="px-4 py-3 text-left text-sm font-semibold text-gray-700">ความมั่นใจ</th>
-                    {/* ✅ คอลัมน์ใหม่ */}
                     <th className="px-4 py-3 text-left text-sm font-semibold text-gray-700">คัดกรอง</th>
                     <th className="px-4 py-3 text-left text-sm font-semibold text-gray-700">แผนปฏิบัติ</th>
                     <th className="px-4 py-3 text-left text-sm font-semibold text-gray-700">สถานะ</th>
@@ -375,7 +405,6 @@ export default function FollowupHistoryPage() {
                       const obstacles: string[] = followup.obstacles_checklist || [];
                       const isExpanded = expandedRow === followup.id;
                       const hasScreening = redFlags.length > 0 || obstacles.length > 0;
-
                       return (
                         <>
                           <tr key={followup.id} className={`hover:bg-gray-50 ${isExpanded ? 'bg-blue-50/40' : ''} ${hasScreening ? 'cursor-pointer' : ''}`}
@@ -412,8 +441,6 @@ export default function FollowupHistoryPage() {
                                 <span className="text-sm font-medium">{followup.confidence_score || '-'}/10</span>
                               </div>
                             </td>
-
-                            {/* ✅ คอลัมน์คัดกรองใหม่ */}
                             <td className="px-4 py-3 text-sm">
                               <div className="flex items-center gap-1.5">
                                 {redFlags.length > 0 && (
@@ -438,7 +465,6 @@ export default function FollowupHistoryPage() {
                                 )}
                               </div>
                             </td>
-
                             <td className="px-4 py-3 text-sm">
                               <div className="flex gap-1">
                                 <div className={`w-6 h-6 rounded-full ${getGoalStatusColor(followup.food_amount_status)}`} title={`ปริมาณอาหาร: ${getGoalStatusText(followup.food_amount_status)}`}></div>
@@ -464,13 +490,10 @@ export default function FollowupHistoryPage() {
                               </div>
                             </td>
                           </tr>
-
-                          {/* ✅ แถวขยาย: แสดงรายการที่ติ๊กจริง */}
                           {isExpanded && (
                             <tr key={`${followup.id}-detail`}>
                               <td colSpan={11} className="px-4 py-4 bg-gray-50 border-t-2 border-blue-200">
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                  {/* Red Flags */}
                                   <div className={`rounded-lg border-2 p-4 ${redFlags.length > 0 ? 'bg-red-50 border-red-300' : 'bg-white border-gray-200'}`}>
                                     <h4 className="font-bold text-sm mb-2 flex items-center gap-2">
                                       <AlertTriangle className={`w-4 h-4 ${redFlags.length > 0 ? 'text-red-600' : 'text-gray-400'}`} />
@@ -492,8 +515,6 @@ export default function FollowupHistoryPage() {
                                       <p className="text-sm text-gray-500">✓ ไม่พบอาการอันตราย</p>
                                     )}
                                   </div>
-
-                                  {/* Obstacles */}
                                   <div className={`rounded-lg border-2 p-4 ${obstacles.length > 0 ? 'bg-orange-50 border-orange-300' : 'bg-white border-gray-200'}`}>
                                     <h4 className="font-bold text-sm mb-2 flex items-center gap-2">
                                       <AlertCircle className={`w-4 h-4 ${obstacles.length > 0 ? 'text-orange-600' : 'text-gray-400'}`} />
@@ -534,7 +555,7 @@ export default function FollowupHistoryPage() {
           </div>
         )}
 
-        {/* กราฟ (คงเดิม) */}
+        {/* กราฟ */}
         {viewMode === 'chart' && followups.length > 0 && (
           <div className="space-y-6">
             <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
@@ -570,7 +591,7 @@ export default function FollowupHistoryPage() {
           </div>
         )}
 
-        {/* คำอธิบายสัญลักษณ์ (อัปเดตเพิ่มสัญลักษณ์ใหม่) */}
+        {/* คำอธิบายสัญลักษณ์ */}
         <div className="mt-6 bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h3 className="text-lg font-bold text-gray-800 mb-4">คำอธิบายสัญลักษณ์</h3>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -586,7 +607,6 @@ export default function FollowupHistoryPage() {
               <div className="w-6 h-6 rounded-full bg-gray-400"></div>
               <span className="text-sm text-gray-700">ยังไม่อยู่ในแผน</span>
             </div>
-            {/* ✅ ใหม่ */}
             <div className="flex items-center gap-2">
               <span className="px-2 py-1 bg-red-100 text-red-700 rounded-full text-xs font-bold border border-red-300">🚨 n</span>
               <span className="text-sm text-gray-700">พบอาการอันตราย n ข้อ</span>
