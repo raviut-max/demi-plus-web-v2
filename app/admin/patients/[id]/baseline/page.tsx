@@ -1,1039 +1,745 @@
 // app/admin/patients/[id]/baseline/page.tsx
+// ✅ v2 — 20 ธ.ค. 2569: แก้ syntax + เปลี่ยนคำศัพท์ตามเอกสาร
+// ✅ การแก้ไข:
+//    1. แก้ syntax errors ทั้งหมด (& &, = >, space ใน identifier, select(''))
+//    2. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
+//    3. เปลี่ยน "PAM Level" → "ระดับความพร้อม"
+//    4. เพิ่ม helper readinessBadgeClass/readinessBadgeText
+//    5. คงฟีเจอร์เดิมครบ: โหลดข้อมูล, แสดงเป้าหมาย, บันทึกกิจกรรม
 'use client';
-
-import { useState, useEffect } from 'react';
-import { useRouter, useParams } from 'next/navigation';
-import { checkSession, getPatientDetail, getPatientFollowupHistory } from '@/lib/supabase/queries';
-import { ArrowLeft, Save, Upload, AlertCircle, FileText, Calendar, Trash2 } from 'lucide-react';
+import { useEffect, useState, Suspense } from 'react';
+import { useRouter, useParams, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase/client';
+import {
+  checkSession,
+  isSuperAdmin,
+  getAccessibleHospitalIds,
+  getUserHospitalInfo,
+} from '@/lib/supabase/queries';
+import {
+  ArrowLeft, User, Phone, Mail, Calendar, MapPin, Edit,
+  Route, FileText, Target, Heart, Activity, Clock,
+  LogOut, Loader2, AlertCircle, Building2, Hospital,
+  UserCheck, ClipboardCheck, Sparkles, History, TrendingUp,
+  Trophy, CheckCircle2, Circle, Plus, Save
+} from 'lucide-react';
 
-export default function BaselinePage() {
+// ============================================================
+// 🎨 Helpers — ระดับความพร้อม (ตามเอกสารข้อ 2)
+// ============================================================
+const readinessBadgeClass = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'bg-green-100 text-green-700';
+    case 'L3': return 'bg-blue-100 text-blue-700';
+    case 'L2': return 'bg-yellow-100 text-yellow-800';
+    case 'L1': return 'bg-red-100 text-red-700';
+    default: return 'bg-gray-100 text-gray-500';
+  }
+};
+const readinessBadgeText = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'ระดับ 4';
+    case 'L3': return 'ระดับ 3';
+    case 'L2': return 'ระดับ 2';
+    case 'L1': return 'ระดับ 1';
+    default: return 'ยังไม่ได้ประเมิน';
+  }
+};
+const readinessFullText = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'ระดับ 4 : มีความพร้อมสูงสุด';
+    case 'L3': return 'ระดับ 3 : มีความพร้อมสูง';
+    case 'L2': return 'ระดับ 2 : มีความพร้อมปานกลาง';
+    case 'L1': return 'ระดับ 1 : มีความพร้อมต่ำ';
+    default: return 'ยังไม่ได้ประเมิน';
+  }
+};
+
+const formatThaiDate = (d: string | null | undefined) => {
+  if (!d) return '-';
+  const date = new Date(d);
+  if (isNaN(date.getTime())) return '-';
+  const m = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
+  return `${date.getDate()} ${m[date.getMonth()]} ${date.getFullYear() + 543}`;
+};
+
+// ============================================================
+// 🧩 Types
+// ============================================================
+interface Patient {
+  id: string;
+  first_name: string;
+  last_name: string;
+  hospital_number: string;
+  id_card?: string;
+  phone?: string;
+  email?: string;
+  birth_date?: string;
+  age?: number;
+  gender?: string;
+  address?: string;
+  province?: string;
+  district?: string;
+  subdistrict?: string;
+  postal_code?: string;
+  pam_level?: string;
+  pam_score?: number;
+  zone?: string;
+  current_weight?: number;
+  height?: number;
+  bmi?: number;
+  waist_circumference?: number;
+  blood_sugar?: number;
+  hba1c_level?: number;
+  diabetes_type?: string;
+  program_start_date?: string;
+  hospital_id?: string;
+  coach_id?: string | null;
+  is_active?: boolean;
+  created_at?: string;
+  hospitals?: { id: string; name: string; type?: string; parent_id?: string | null } | null;
+  coach_name?: string;
+}
+
+interface Activity {
+  id: string;
+  activity_code: string;
+  activity_name_th: string;
+  description_th?: string;
+  activity_type: string;
+  target_value?: string;
+  unit?: string;
+  pam_level?: string;
+}
+
+interface Goal {
+  id: string;
+  user_id: string;
+  goal_type: string;
+  goal_name: string;
+  goal_name_th: string;
+  target_days: number;
+  target_value?: number;
+  target_unit?: string;
+  activity_id?: string;
+  status: string;
+  is_current?: boolean;
+  round_number?: number;
+  created_at?: string;
+}
+
+const LONG_TERM_GOALS = [
+  { code: 'weight', name_th: 'น้ำหนักลด (Weight Reduction)', description: 'ลดลงอย่างน้อย 5-10% และลด Visceral Fat' },
+  { code: 'glucose', name_th: 'น้ำตาลลง (Glucose Control)', description: 'ควบคุมระดับน้ำตาลในเลือดให้เข้าสู่เกณฑ์ปกติ' },
+  { code: 'medication', name_th: 'ลดยาได้ (Medication De-escalation)', description: 'ปรับลดหรือหยุดยาภายใต้การกำกับของแพทย์' },
+  { code: 'remission', name_th: 'ภาวะเบาหวานสงบ (Remission)', description: 'บรรลุ HbA1c < 6.5% โดยไม่ต้องใช้ยาต่อเนื่อง' },
+];
+
+const DEFAULT_DAYS_BY_LEVEL: Record<string, number> = {
+  L2: 3, L3: 4, L4: 5,
+};
+
+// ============================================================
+// 🖥️ BaselineContent
+// ============================================================
+function BaselineContent() {
   const router = useRouter();
   const params = useParams();
+  const searchParams = useSearchParams();
   const patientId = params.id as string;
+  const fromParam = searchParams.get('from');
 
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState<any>(null);
+  const [userHospital, setUserHospital] = useState<any>(null);
+  const [patient, setPatient] = useState<Patient | null>(null);
   const [loading, setLoading] = useState(true);
+  const [errorState, setErrorState] = useState<'none' | 'notfound' | 'denied'>('none');
+  const [errorDetail, setErrorDetail] = useState('');
   const [saving, setSaving] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [uploadedImagePath, setUploadedImagePath] = useState<string | null>(null);
-  const [patient, setPatient] = useState(null);
-  const [pastFollowups, setPastFollowups] = useState<any[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [uploadedImages, setUploadedImages] = useState<any[]>([]);
 
-  const [formData, setFormData] = useState({
-    // 1. ข้อมูลสุขภาพ
-    weight: '',
-    waist_circumference: '',
-    blood_pressure_sys: '',
-    blood_pressure_dia: '',
-    blood_sugar_dtx: '',
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [goals, setGoals] = useState<Goal[]>([]);
+  const [primaryGoal, setPrimaryGoal] = useState('');
+  const [primaryGoalNote, setPrimaryGoalNote] = useState('');
+  const [weeklyNote, setWeeklyNote] = useState('');
+  const [editedGoals, setEditedGoals] = useState<Record<string, { target_days: number; target_value?: string }>>({});
 
-    // 2. ความก้าวหน้าในการปรับตัว
-    life_schedule_image_url: '',
-    adaptation_summary: '',
-    adaptation_obstacles: '',
-    adaptation_opportunities: '',
-    adaptation_other: '',
+  const handleBack = () => {
+    if (fromParam === 'care-pathway') {
+      router.push(`/admin/patients/${patientId}/care-pathway`);
+    } else {
+      router.push(`/admin/patients/${patientId}`);
+    }
+  };
 
-    // 3. ติดตามแผนปฏิบัติกิจกรรม
-    food_amount_status: 'not_in_plan',
-    food_type_status: 'not_in_plan',
-    movement_status: 'not_in_plan',
-    food_amount_note: '',
-    food_type_note: '',
-    movement_note: '',
-
-    // 4. คะแนนไม้บรรทัดวัดใจ
-    confidence_score: 5,
-    confidence_improvement_plan: '',
-
-    // 5. สรุป
-    summary: '',
-    recommendations: '',
-
-    // 6. สถานะการติดตาม (✅ แก้ไข: ใช้ 'fair' แทน 'baseline')
-    followup_status: 'fair',
-  });
-
-  // ✅ useEffect สำหรับตรวจสอบ session และโหลดข้อมูลเริ่มต้น
   useEffect(() => {
     const userData = checkSession();
-    if (!userData) {
-      router.push('/admin/login');
-      return;
-    }
+    if (!userData) { router.push('/admin/login'); return; }
     if (!['admin', 'doctor', 'helper', 'osm'].includes(userData.role)) {
-      alert('ไม่มีสิทธิ์เข้าถึง');
-      router.push('/admin/login');
-      return;
+      alert('ไม่มีสิทธิ์เข้าถึง'); router.push('/admin/login'); return;
     }
-
     setUser(userData);
-    loadPatientData();
-  }, [router]);
+    getUserHospitalInfo(userData.id).then(setUserHospital).catch(() => {});
+    loadData(patientId, userData);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [patientId, router]);
 
-  const loadPatientData = async () => {
+  const loadData = async (pid: string, userData: any) => {
     try {
-      console.log('🔍 Loading patient:', patientId);
-      setError(null);
+      setLoading(true);
+      const { data: prof, error: e1 } = await supabase
+        .from('profiles')
+        .select('id, first_name, last_name, hospital_number, id_card, phone, email, birth_date, age, gender, address, province, district, subdistrict, postal_code, pam_level, pam_score, zone, current_weight, height, bmi, waist_circumference, blood_sugar, hba1c_level, diabetes_type, program_start_date, hospital_id, coach_id, is_active, created_at, primary_goal_code, hospitals:hospital_id(id, name, type, parent_id)')
+        .eq('id', pid)
+        .maybeSingle();
+      if (e1) throw new Error('profiles: ' + e1.message);
+      if (!prof) {
+        setErrorDetail(`ไม่พบผู้รับบริการ id: ${pid}`);
+        setErrorState('notfound');
+        setLoading(false);
+        return;
+      }
+      if (!isSuperAdmin(userData)) {
+        const ids = await getAccessibleHospitalIds(userData.id);
+        if (prof.hospital_id && !ids.includes(prof.hospital_id)) {
+          setErrorState('denied');
+          setLoading(false);
+          return;
+        }
+      }
+      let coachName = '-';
+      if (prof.coach_id) {
+        const { data: doc } = await supabase
+          .from('doctors')
+          .select('full_name_th')
+          .eq('user_id', prof.coach_id)
+          .maybeSingle();
+        coachName = doc?.full_name_th || '-';
+      }
+      const p: Patient = { ...prof, coach_name: coachName };
+      setPatient(p);
+      setPrimaryGoal(prof.primary_goal_code || '');
 
-      // ✅ ขั้นตอนที่ 1: ดึงข้อมูลผู้ป่วย
-      const patientData = await getPatientDetail(patientId);
-      setPatient(patientData);
+      // โหลด activities ตาม pam_level
+      const pamLevel = prof.pam_level || 'L2';
+      const { data: actsData } = await supabase
+        .from('activities')
+        .select('*')
+        .or(`pam_level.eq.${pamLevel},pam_level.eq.ALL`)
+        .eq('is_active', true)
+        .order('sort_order', { ascending: true });
+      setActivities(actsData || []);
 
-      // ✅ ขั้นตอนที่ 2: โหลดประวัติการติดตาม (ถ้ามี) เพื่อเปรียบเทียบ
-      const history = await getPatientFollowupHistory(patientId, 3);
-      setPastFollowups(history);
+      // โหลด goals ปัจจุบัน
+      const { data: goalsData } = await supabase
+        .from('goals')
+        .select('*')
+        .eq('user_id', pid)
+        .eq('goal_type', 'weekly_activity')
+        .eq('status', 'active')
+        .eq('is_current', true)
+        .order('created_at', { ascending: false });
+      setGoals(goalsData || []);
 
-      // ✅ ขั้นตอนที่ 3: โหลดรูปภาพที่เคยอัปโหลดไว้แล้ว
-      await loadUploadedImages();
+      const edits: Record<string, { target_days: number; target_value?: string }> = {};
+      (goalsData || []).forEach((g: Goal) => {
+        edits[g.goal_name] = {
+          target_days: g.target_days,
+          target_value: g.target_value?.toString() ?? '',
+        };
+      });
+      setEditedGoals(edits);
 
-      console.log('✅ Patient loaded:', patientData);
-    } catch (err: any) {
-      console.error('💥 Exception in loadPatientData:', err);
-      setError(
-        '❌ เกิดข้อผิดพลาดในการโหลดข้อมูลผู้ป่วย\n\n' +
-        'รายละเอียด: ' + err.message
-      );
+      if (goalsData && goalsData.length > 0) {
+        setPrimaryGoalNote(goalsData[0].primary_goal_note || '');
+        setWeeklyNote(goalsData[0].weekly_goal_note || '');
+      }
+
+      setErrorState('none');
+      setErrorDetail('');
+    } catch (e: any) {
+      console.error('❌ [loadData]', e);
+      setErrorDetail(e?.message || String(e));
+      setErrorState('notfound');
     } finally {
       setLoading(false);
     }
   };
 
-  // ✅ ฟังก์ชันโหลดรูปภาพที่เคยอัปโหลดไว้แล้ว
-  const loadUploadedImages = async () => {
+  const handleSave = async () => {
+    if (!patient) return;
+    setSaving(true);
     try {
-      console.log('🖼️ Loading uploaded images for patient:', patientId);
-      
-      const { data, error } = await supabase
-        .from('patient_status_images')
-        .select('*')
-        .eq('user_id', patientId)
-        .order('created_at', { ascending: false })
-        .limit(10);
+      // อัปเดต primary_goal_code
+      await supabase.from('profiles')
+        .update({ primary_goal_code: primaryGoal, updated_at: new Date().toISOString() })
+        .eq('id', patientId);
 
-      if (error) {
-        console.error('Error loading images:', error);
-        return;
-      }
-
-      console.log('✅ Loaded images:', data?.length || 0);
-      setUploadedImages(data || []);
-    } catch (err) {
-      console.error('Error in loadUploadedImages:', err);
-    }
-  };
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
-    setFormData({
-      ...formData,
-      [e.target.name]: e.target.value,
-    });
-  };
-
-  // ✅ ฟังก์ชันอัปโหลดรูปภาพ (เหมือนหน้า Followup)
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    
-    console.log('📤 ========== START IMAGE UPLOAD ==========');
-    console.log('📁 File selected:', {
-      name: file?.name,
-      size: file?.size,
-      type: file?.type,
-    });
-
-    if (!file) {
-      console.error('❌ No file selected');
-      alert('กรุณาเลือกไฟล์รูปภาพ');
-      return;
-    }
-
-    try {
-      setUploading(true);
-      console.log('⚙️ Uploading state set to true');
-
-      // ✅ ใหม่: ลบภาพเก่า (ถ้ามี) ก่อนอัปโหลดภาพใหม่
-      if (uploadedImagePath) {
-        console.log('🗑️ Deleting old image from storage:', uploadedImagePath);
-        await supabase.storage
-          .from('patient-status-images')
-          .remove([uploadedImagePath]);
-        console.log('✅ Old image deleted');
-      }
-
-      // ✅ ขั้นตอนที่ 1: ตรวจสอบขนาดไฟล์ (ไม่เกิน 5MB)
-      console.log('📏 Step 1: Checking file size...');
-      const maxSize = 5 * 1024 * 1024;
-      if (file.size > maxSize) {
-        console.error('❌ File too large:', file.size, 'bytes');
-        alert(`❌ ไฟล์มีขนาดใหญ่เกิน 5MB (ขนาด: ${(file.size / 1024 / 1024).toFixed(2)} MB)`);
-        return;
-      }
-      console.log('✅ File size OK:', (file.size / 1024).toFixed(2), 'KB');
-
-      // ✅ ขั้นตอนที่ 2: ตรวจสอบประเภทไฟล์
-      console.log('🖼️ Step 2: Checking file type...');
-      if (!file.type.startsWith('image/')) {
-        console.error('❌ Invalid file type:', file.type);
-        alert('❌ กรุณาเลือกไฟล์รูปภาพเท่านั้น (JPG, PNG, WEBP)');
-        return;
-      }
-      console.log('✅ File type OK:', file.type);
-
-      // ✅ ขั้นตอนที่ 3: สร้างชื่อไฟล์
-      console.log('📝 Step 3: Generating filename...');
-      const fileExt = file.name.split('.').pop();
-      const timestamp = Date.now();
-      const randomStr = Math.random().toString(36).substring(2, 15);
-      const fileName = `${patientId}_baseline_${timestamp}_${randomStr}.${fileExt}`;
-      
-      console.log('📝 Generated filename:', fileName);
-      console.log('🪣 Bucket name:', 'patient-status-images');
-
-      // ✅ ขั้นตอนที่ 4: อัปโหลดไฟล์
-      console.log('⬆️ Step 4: Starting upload to Supabase Storage...');
-      const { data: uploadData, error: uploadError } = await supabase.storage
-        .from('patient-status-images')
-        .upload(fileName, file, {
-          cacheControl: '3600',
-          upsert: false,
-          contentType: file.type,
-        });
-
-      if (uploadError) {
-        console.error('❌ Upload error:', uploadError);
-        throw uploadError;
-      }
-
-      console.log('✅ Upload successful!');
-
-      // ✅ ขั้นตอนที่ 5: สร้าง Signed URL
-      console.log('🔗 Step 5: Generating signed URL...');
-      const { data: signedUrlData, error: signedUrlError } = await supabase.storage
-        .from('patient-status-images')
-        .createSignedUrl(fileName, 60 * 60 * 24 * 365); // 1 ปี
-
-      if (signedUrlError) {
-        console.error('❌ Signed URL error:', signedUrlError);
-        throw signedUrlError;
-      }
-
-      console.log('📊 Signed URL response:', signedUrlData);
-      console.log('🔗 Signed URL:', signedUrlData?.signedUrl);
-
-      if (!signedUrlData?.signedUrl) {
-        throw new Error('ไม่สามารถสร้าง Signed URL ได้');
-      }
-
-      // ✅ ขั้นตอนที่ 6: บันทึก URL ลง formData และเก็บชื่อไฟล์
-      console.log('💾 Step 6: Saving URL to formData...');
-      setFormData({
-        ...formData,
-        life_schedule_image_url: signedUrlData.signedUrl,
+      // สร้าง/อัปเดต goals
+      const today = new Date().toISOString().split('T')[0];
+      const defaultDays = DEFAULT_DAYS_BY_LEVEL[patient.pam_level || 'L2'] || 5;
+      const newGoals = activities.map(activity => {
+        const edit = editedGoals[activity.activity_code] || { target_days: defaultDays };
+        return {
+          user_id: patientId,
+          goal_type: 'weekly_activity',
+          goal_name: activity.activity_code,
+          goal_name_th: activity.activity_name_th,
+          target_days: edit.target_days,
+          target_value: edit.target_value ? parseFloat(edit.target_value) : (activity.target_value ? parseFloat(activity.target_value) : null),
+          target_unit: activity.unit || null,
+          activity_id: activity.id,
+          start_date: today,
+          status: 'active',
+          is_current: true,
+          priority: 1,
+          is_core_goal: true,
+          created_by: user?.id,
+          round_number: 1,
+          primary_goal_note: primaryGoalNote || null,
+          weekly_goal_note: weeklyNote || null,
+        };
       });
 
-      // ✅ ใหม่: เก็บชื่อไฟล์ไว้เพื่อลบในอนาคต
-      setUploadedImagePath(fileName);
-
-      console.log('✅ FormData updated');
-      console.log('🎉 ========== UPLOAD COMPLETE ==========');
-
-      alert('✅ อัปโหลดรูปภาพสำเร็จ!');
-      
-      // ✅ โหลดรูปภาพใหม่เพื่อแสดง thumbnail
-      await loadUploadedImages();
-      
-    } catch (err: any) {
-      console.error('💥 ========== UPLOAD FAILED ==========');
-      console.error('❌ Error uploading image:', err);
-      console.error('❌ Error details:', {
-        message: err.message,
-        statusCode: err.statusCode,
-        name: err.name,
-      });
-      
-      let errorMessage = 'เกิดข้อผิดพลาดในการอัปโหลดรูปภาพ';
-      
-      if (err.message?.includes('Bucket')) {
-        errorMessage = '❌ ไม่พบ Storage Bucket';
-      } else if (err.message?.includes('policy')) {
-        errorMessage = '❌ ไม่มีสิทธิ์อัปโหลดไฟล์';
-      } else if (err.message) {
-        errorMessage = `❌ ${err.message}`;
-      }
-      
-      alert(errorMessage);
-    } finally {
-      console.log('⚙️ Finally block: Resetting uploading state');
-      setUploading(false);
-    }
-  };
-
-  // ✅ ฟังก์ชันลบรูปภาพ
-  const handleDeleteImage = async (imageId: string, imagePath: string) => {
-    if (!confirm('คุณต้องการลบรูปภาพนี้หรือไม่?')) return;
-
-    try {
-      // ลบไฟล์จาก Storage
-      await supabase.storage
-        .from('patient-status-images')
-        .remove([imagePath]);
-
-      // ลบข้อมูลจาก Database
-      const { error } = await supabase
-        .from('patient_status_images')
+      // ลบ goals เดิมก่อน
+      await supabase.from('goals')
         .delete()
-        .eq('id', imageId);
+        .eq('user_id', patientId)
+        .eq('goal_type', 'weekly_activity')
+        .eq('is_current', true);
 
+      const { error } = await supabase.from('goals').insert(newGoals);
       if (error) throw error;
 
-      alert('✅ ลบริูปภาพสำเร็จ!');
-      
-      // โหลดรูปภาพใหม่
-      await loadUploadedImages();
-    } catch (err: any) {
-      console.error('❌ Error deleting image:', err);
-      alert(`❌ เกิดข้อผิดพลาด: ${err.message}`);
-    }
-  };
-
-  // ✅ Auto-generate summary จากข้อมูลที่ทำสำเร็จ (เหมือนหน้า Followup)
-  useEffect(() => {
-    const successes: string[] = [];
-    if (formData.food_amount_status === 'completed') {
-      successes.push('ปรับปริมาณอาหาร');
-    }
-    if (formData.food_type_status === 'completed') {
-      successes.push('ปรับชนิดอาหาร');
-    }
-    if (formData.movement_status === 'completed') {
-      successes.push('ปรับการเคลื่อนไหว');
-    }
-
-    if (successes.length > 0) {
-      setFormData(prev => ({
-        ...prev,
-        summary: `ผู้ป่วยสามารถทำสำเร็จใน: ${successes.join(', ')}`,
-      }));
-    } else {
-      setFormData(prev => ({
-        ...prev,
-        summary: '',
-      }));
-    }
-  }, [formData.food_amount_status, formData.food_type_status, formData.movement_status]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    setError(null);
-
-    console.log('💾 ========== START SAVE BASELINE ==========');
-    console.log('📝 FormData:', formData);
-
-    try {
-      // ✅ ขั้นตอนที่ 1: ตรวจสอบ session
-      const currentUser = checkSession();
-      console.log('👤 Current user:', currentUser);
-      
-      if (!currentUser || !currentUser.id) {
-        throw new Error('กรุณาเข้าสู่ระบบใหม่');
-      }
-
-      // ✅ ขั้นตอนที่ 2: ตรวจสอบสิทธิ์
-      const { data: userRoleData, error: roleError } = await supabase
-        .from('users')
-        .select('role, is_active')
-        .eq('id', currentUser.id)
-        .single();
-
-      if (roleError || !userRoleData || !userRoleData.is_active) {
-        throw new Error('ไม่สามารถตรวจสอบสิทธิ์ผู้ใช้ได้');
-      }
-
-      const allowedRoles = ['admin', 'doctor', 'helper', 'osm'];
-      if (!allowedRoles.includes(userRoleData.role)) {
-        throw new Error(`ไม่มีสิทธิ์บันทึกข้อมูล (บทบาทปัจจุบัน: ${userRoleData.role})`);
-      }
-
-      console.log('✅ Role verified:', userRoleData.role);
-
-      // ✅ ขั้นตอนที่ 3: เตรียมข้อมูลสำหรับบันทึก
-      const baselineData = {
-        appointment_id: null,  // ⭐ ไม่มีนัดหมาย (baseline)
-        user_id: patientId,
-        followup_date: new Date().toISOString(),  // ⭐ วันที่ปัจจุบัน
-        followup_round: 0,  // ⭐ ครั้งที่ 0 (baseline)
-        weight: formData.weight ? parseFloat(formData.weight) : null,
-        waist_circumference: formData.waist_circumference ? parseFloat(formData.waist_circumference) : null,
-        blood_pressure_sys: formData.blood_pressure_sys ? parseInt(formData.blood_pressure_sys) : null,
-        blood_pressure_dia: formData.blood_pressure_dia ? parseInt(formData.blood_pressure_dia) : null,
-        blood_sugar_dtx: formData.blood_sugar_dtx ? parseFloat(formData.blood_sugar_dtx) : null,
-        life_schedule_image_url: formData.life_schedule_image_url || null,
-        adaptation_summary: formData.adaptation_summary || null,
-        adaptation_obstacles: formData.adaptation_obstacles || null,
-        adaptation_opportunities: formData.adaptation_opportunities || null,
-        adaptation_other: formData.adaptation_other || null,
-        food_amount_status: formData.food_amount_status as any || null,
-        food_type_status: formData.food_type_status as any || null,
-        movement_status: formData.movement_status as any || null,
-        food_amount_note: formData.food_amount_note || null,
-        food_type_note: formData.food_type_note || null,
-        movement_note: formData.movement_note || null,
-        confidence_score: parseInt(formData.confidence_score.toString()),
-        confidence_improvement_plan: formData.confidence_improvement_plan || null,
-        summary: formData.summary || null,
-        recommendations: formData.recommendations || null,
-        followup_status: formData.followup_status as any || null,  // ✅ ใช้ 'fair' (ไม่ใช่ 'baseline')
-        conducted_by: currentUser.id,
-      };
-
-      console.log('💾 Baseline data to save:', baselineData);
-
-      // ✅ ขั้นตอนที่ 4: บันทึกข้อมูล
-      const { error: saveError } = await supabase
-        .from('appointment_followups')
-        .insert(baselineData);
-
-      if (saveError) {
-        console.error('❌ Save failed:', saveError);
-        throw new Error(saveError.message || 'ไม่สามารถบันทึกข้อมูลได้');
-      }
-
-      console.log('✅ Baseline saved successfully!');
-      console.log('🎉 ========== SAVE COMPLETE ==========');
-      
-      alert('✅ บันทึกข้อมูลเริ่มต้นสำเร็จ!');
+      alert('✅ บันทึกข้อมูลพื้นฐานสำเร็จ!');
       router.push(`/admin/patients/${patientId}`);
-      
-    } catch (err: any) {
-      console.error('💥 ========== SAVE FAILED ==========');
-      console.error('❌ Error saving baseline:', err);
-      setError(err.message || 'เกิดข้อผิดพลาดในการบันทึกข้อมูล');
+    } catch (e: any) {
+      console.error('❌ [handleSave]', e);
+      alert('❌ บันทึกไม่สำเร็จ: ' + (e?.message || ''));
     } finally {
       setSaving(false);
     }
   };
 
+  const handleUpdateGoal = (goalName: string, field: 'target_days' | 'target_value', value: number | string) => {
+    setEditedGoals(prev => ({
+      ...prev,
+      [goalName]: { ...prev[goalName], [field]: value },
+    }));
+  };
+
+  const handleLogout = () => { logout(); router.push('/admin/login'); };
+
+  const foodActivities = activities.filter(a => a.activity_type === 'food');
+  const exerciseActivities = activities.filter(a => a.activity_type === 'exercise');
+  const measurementActivities = activities.filter(a => a.activity_type === 'measurement');
+  const restActivities = activities.filter(a => a.activity_type === 'rest');
+
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="text-center">
+          <Loader2 className="w-12 h-12 animate-spin text-blue-500 mx-auto mb-4" />
+          <p className="text-gray-600">กำลังโหลดข้อมูลผู้รับบริการ...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (errorState !== 'none' || !patient) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="text-center max-w-lg">
+          <AlertCircle className="w-16 h-16 mx-auto mb-4 text-red-300" />
+          <h2 className="text-2xl font-bold text-gray-800 mb-2">
+            {errorState === 'denied' ? 'ไม่มีสิทธิ์เข้าถึงผู้รับบริการนี้' : 'ไม่พบข้อมูลผู้รับบริการ'}
+          </h2>
+          {errorDetail && (
+            <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-left">
+              <p className="text-xs font-semibold text-red-600 mb-1">รายละเอียดข้อผิดพลาด:</p>
+              <p className="text-xs text-red-700 font-mono break-all">{errorDetail}</p>
+            </div>
+          )}
+          <div className="flex gap-2 justify-center">
+            <button onClick={handleBack} className="px-6 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600">กลับ</button>
+          </div>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50 pb-12">
       {/* Header */}
       <div className="bg-white shadow-sm border-b border-gray-200">
         <div className="max-w-7xl mx-auto px-4 py-6">
-          <button
-            onClick={() => router.back()}
-            className="flex items-center gap-2 text-gray-600 hover:text-gray-800 mb-4"
-          >
+          <button onClick={handleBack} className="flex items-center gap-2 text-gray-600 hover:text-gray-800 mb-4">
             <ArrowLeft className="w-4 h-4" />
-            กลับ
+            {fromParam === 'care-pathway' ? 'กลับ Care Pathway' : 'กลับหน้าผู้รับบริการ'}
           </button>
-          
-          <div>
-            <h1 className="text-3xl font-bold text-gray-800 mb-2">
-              📋 บันทึกข้อมูลเริ่มต้น (ครั้งที่ 0)
-            </h1>
-            <p className="text-gray-600">
-              ผู้ป่วย: {patient?.first_name} {patient?.last_name} |
-              HN: {patient?.hospital_number}
-            </p>
-            <p className="text-sm text-purple-600 font-medium mt-1">
-              ℹ️ ข้อมูลนี้จะใช้เป็นฐานสำหรับเปรียบเทียบในการติดตามครั้งถัดไป
-            </p>
+          <div className="flex items-center justify-between flex-wrap gap-4">
+            <div>
+              <h1 className="text-3xl font-bold text-gray-800 mb-2">📋 ข้อมูลพื้นฐานผู้รับบริการ</h1>
+              <p className="text-gray-600">
+                {patient.first_name} {patient.last_name} | HN: {patient.hospital_number} |{' '}
+                <span className={`px-2 py-0.5 rounded-full text-sm font-semibold ${readinessBadgeClass(patient.pam_level)}`}>
+                  ระดับความพร้อม: {readinessBadgeText(patient.pam_level)}
+                </span>
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              {userHospital && (
+                <div className="text-right bg-blue-50 px-4 py-3 rounded-xl border border-blue-200">
+                  <p className="font-semibold text-gray-800 text-sm">{user?.full_name_th}</p>
+                  <p className="text-xs text-gray-500">{userHospital.name}</p>
+                </div>
+              )}
+              <button onClick={handleLogout} className="flex items-center gap-2 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600">
+                <LogOut className="w-4 h-4" /> ออกจากระบบ
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Error Alert */}
-      {error && (
-        <div className="max-w-5xl mx-auto px-4 mt-4">
-          <div className="bg-red-50 border-l-4 border-red-500 p-4 rounded-lg">
-            <div className="flex items-start gap-3">
-              <AlertCircle className="w-6 h-6 text-red-600 flex-shrink-0 mt-0.5" />
-              <div className="flex-1">
-                <h3 className="font-bold text-red-800 mb-2">⚠️ เกิดข้อผิดพลาด</h3>
-                <div className="text-red-700 whitespace-pre-line text-sm leading-relaxed">
-                  {error}
-                </div>
-                <button
-                  onClick={() => {
-                    setError(null);
-                    loadPatientData();
-                  }}
-                  className="mt-3 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-all text-sm"
-                >
-                  🔄 ลองใหม่อีกครั้ง
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Form */}
-      <form onSubmit={handleSubmit} className="max-w-5xl mx-auto px-4 py-8 space-y-6">
-        
-        {/* 1. ข้อมูลสุขภาพ */}
-        <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-          <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center text-blue-600 text-sm font-bold">1</span>
-            บันทึกข้อมูลสุขภาพ
+      <div className="max-w-7xl mx-auto px-4 py-8 space-y-6">
+        {/* ข้อมูลส่วนตัว */}
+        <div className="bg-white rounded-xl shadow-sm border p-6">
+          <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+            <User className="w-5 h-5 text-blue-600" /> ข้อมูลส่วนตัว
           </h2>
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                น้ำหนัก (กก.)
-              </label>
-              <input
-                type="number"
-                name="weight"
-                value={formData.weight}
-                onChange={handleChange}
-                step="0.1"
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                placeholder="เช่น 80"
-              />
+              <p className="text-xs text-gray-500">ชื่อ-นามสกุล</p>
+              <p className="font-semibold text-gray-800">{patient.first_name} {patient.last_name}</p>
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                รอบเอว (ซม.)
-              </label>
-              <input
-                type="number"
-                name="waist_circumference"
-                value={formData.waist_circumference}
-                onChange={handleChange}
-                step="0.1"
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                placeholder="เช่น 100"
-              />
+              <p className="text-xs text-gray-500">HN (Hospital Number)</p>
+              <p className="font-semibold text-gray-800 font-mono">{patient.hospital_number || '-'}</p>
             </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                ความดันโลหิต (mmHg)
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="number"
-                  name="blood_pressure_sys"
-                  value={formData.blood_pressure_sys}
-                  onChange={handleChange}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg"
-                  placeholder="SYS"
-                />
-                <span className="flex items-center">/</span>
-                <input
-                  type="number"
-                  name="blood_pressure_dia"
-                  value={formData.blood_pressure_dia}
-                  onChange={handleChange}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg"
-                  placeholder="DIA"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                ค่าน้ำตาล (DTX) mg%
-              </label>
-              <input
-                type="number"
-                name="blood_sugar_dtx"
-                value={formData.blood_sugar_dtx}
-                onChange={handleChange}
-                step="0.1"
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                placeholder="เช่น 110"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* 2. ความก้าวหน้าในการปรับตัว */}
-        <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-          <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-green-100 rounded-full flex items-center justify-center text-green-600 text-sm font-bold">2</span>
-            ความก้าวหน้าในการปรับตัว
-          </h2>
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                ตารางชีวิตของฉัน
-              </label>
-              <div className="flex items-center gap-4 flex-wrap">
-                <label className={`flex items-center gap-2 px-4 py-2 bg-blue-500 text-white rounded-lg cursor-pointer hover:bg-blue-600 transition-all ${
-                  uploading ? 'opacity-50 cursor-not-allowed' : ''
-                }`}>
-                  <Upload className="w-5 h-5" />
-                  <span>{uploading ? '⏳ กำลังอัปโหลด...' : 'อัปโหลดรูปภาพ/ใบงาน'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleImageUpload}
-                    className="hidden"
-                    disabled={uploading}
-                  />
-                </label>
-                {formData.life_schedule_image_url && (
-                  <a
-                    href={formData.life_schedule_image_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-blue-600 hover:underline flex items-center gap-1"
-                  >
-                    <FileText className="w-4 h-4" />
-                    ดูรูปภาพ
-                  </a>
-                )}
-              </div>
-            </div>
-
-            {/* ✅ แสดงรูปภาพที่เคยอัปโหลดไว้แล้ว (เหมือนหน้า Followup) */}
-            {uploadedImages.length > 0 && (
-              <div className="mt-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                <label className="block text-sm font-medium text-blue-900 mb-3">
-                  📸 รูปภาพที่เคยบันทึกไว้ ({uploadedImages.length} รูป)
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
-                  {uploadedImages.map((image) => (
-                    <div key={image.id} className="relative group border border-blue-200 rounded-lg overflow-hidden hover:shadow-md transition-shadow bg-white">
-                      <img
-                        src={image.image_url}
-                        alt={image.caption || 'Status image'}
-                        className="w-full h-24 object-cover"
-                        onError={(e) => {
-                          e.currentTarget.src = 'https://via.placeholder.com/150x96?text=No+Image';
-                        }}
-                      />
-                      <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-50 transition-all flex items-center justify-center">
-                        <a
-                          href={image.image_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="opacity-0 group-hover:opacity-100 p-2 bg-blue-500 text-white rounded-full hover:bg-blue-600 transition-all mr-1"
-                          title="ดูรูปภาพเต็มขนาด"
-                        >
-                          <FileText className="w-4 h-4" />
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteImage(image.id, image.image_path)}
-                          className="opacity-0 group-hover:opacity-100 p-2 bg-red-500 text-white rounded-full hover:bg-red-600 transition-all"
-                          title="ลบรูปภาพ"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                      <div className="p-2 bg-gray-50">
-                        <p className="text-xs text-gray-600 truncate">
-                          {new Date(image.created_at).toLocaleDateString('th-TH', {
-                            day: '2-digit',
-                            month: 'short',
-                            year: '2-digit'
-                          })}
-                        </p>
-                        {image.caption && (
-                          <p className="text-xs text-gray-500 truncate mt-1">
-                            {image.caption}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+            {patient.id_card && (
+              <div>
+                <p className="text-xs text-gray-500">เลขบัตรประชาชน</p>
+                <p className="font-semibold text-gray-800 font-mono">{patient.id_card}</p>
               </div>
             )}
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                สรุปการปรับตัว
-              </label>
-              <select
-                name="adaptation_summary"
-                value={formData.adaptation_summary}
-                onChange={handleChange}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 mb-2"
-              >
-                <option value="">-- เลือก --</option>
-                <option value="obstacles">พบอุปสรรค/ความกังวล</option>
-                <option value="opportunities">โอกาส</option>
-                <option value="other">อื่นๆ</option>
-              </select>
-              
-              {formData.adaptation_summary === 'obstacles' && (
-                <textarea
-                  name="adaptation_obstacles"
-                  value={formData.adaptation_obstacles}
-                  onChange={handleChange}
-                  rows={3}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500"
-                  placeholder="อธิบายอุปสรรค/ความกังวล..."
-                />
-              )}
-              
-              {formData.adaptation_summary === 'opportunities' && (
-                <textarea
-                  name="adaptation_opportunities"
-                  value={formData.adaptation_opportunities}
-                  onChange={handleChange}
-                  rows={3}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500"
-                  placeholder="อธิบายโอกาส..."
-                />
-              )}
-              
-              {formData.adaptation_summary === 'other' && (
-                <textarea
-                  name="adaptation_other"
-                  value={formData.adaptation_other}
-                  onChange={handleChange}
-                  rows={3}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500"
-                  placeholder="อธิบายอื่นๆ..."
-                />
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* 3. ติดตามแผนปฏิบัติกิจกรรม */}
-        <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-          <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-purple-100 rounded-full flex items-center justify-center text-purple-600 text-sm font-bold">3</span>
-            ติดตามแผนปฏิบัติกิจกรรม
-          </h2>
-          <div className="space-y-4">
-            <div className="border-b pb-4">
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                การปรับปริมาณอาหาร
-              </label>
-              <div className="flex gap-4 mb-2">
-                <label className="flex items-center">
-                  <input
-                    type="radio"
-                    name="food_amount_status"
-                    value="completed"
-                    checked={formData.food_amount_status === 'completed'}
-                    onChange={handleChange}
-                    className="mr-2"
-                  />
-                  <span className="px-3 py-1 bg-green-100 text-green-700 rounded-full text-sm">สำเร็จ</span>
-                </label>
-                <label className="flex items-center">
-                  <input
-                    type="radio"
-                    name="food_amount_status"
-                    value="not_completed"
-                    checked={formData.food_amount_status === 'not_completed'}
-                    onChange={handleChange}
-                    className="mr-2"
-                  />
-                  <span className="px-3 py-1 bg-red-100 text-red-700 rounded-full text-sm">ไม่สำเร็จ</span>
-                </label>
-                <label className="flex items-center">
-                  <input
-                    type="radio"
-                    name="food_amount_status"
-                    value="not_in_plan"
-                    checked={formData.food_amount_status === 'not_in_plan'}
-                    onChange={handleChange}
-                    className="mr-2"
-                  />
-                  <span className="px-3 py-1 bg-gray-100 text-gray-700 rounded-full text-sm">ยังไม่อยู่ในแผน</span>
-                </label>
+            {patient.phone && (
+              <div>
+                <p className="text-xs text-gray-500">โทรศัพท์</p>
+                <p className="font-semibold text-gray-800 flex items-center gap-1"><Phone className="w-4 h-4" /> {patient.phone}</p>
               </div>
-              <textarea
-                name="food_amount_note"
-                value={formData.food_amount_note}
-                onChange={handleChange}
-                rows={2}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500"
-                placeholder="หมายเหตุเพิ่มเติม..."
-              />
-            </div>
-
-            <div className="border-b pb-4">
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                การปรับชนิดอาหาร
-              </label>
-              <div className="flex gap-4 mb-2">
-                <label className="flex items-center">
-                  <input
-                    type="radio"
-                    name="food_type_status"
-                    value="completed"
-                    checked={formData.food_type_status === 'completed'}
-                    onChange={handleChange}
-                    className="mr-2"
-                  />
-                  <span className="px-3 py-1 bg-green-100 text-green-700 rounded-full text-sm">สำเร็จ</span>
-                </label>
-                <label className="flex items-center">
-                  <input
-                    type="radio"
-                    name="food_type_status"
-                    value="not_completed"
-                    checked={formData.food_type_status === 'not_completed'}
-                    onChange={handleChange}
-                    className="mr-2"
-                  />
-                  <span className="px-3 py-1 bg-red-100 text-red-700 rounded-full text-sm">ไม่สำเร็จ</span>
-                </label>
-                <label className="flex items-center">
-                  <input
-                    type="radio"
-                    name="food_type_status"
-                    value="not_in_plan"
-                    checked={formData.food_type_status === 'not_in_plan'}
-                    onChange={handleChange}
-                    className="mr-2"
-                  />
-                  <span className="px-3 py-1 bg-gray-100 text-gray-700 rounded-full text-sm">ยังไม่อยู่ในแผน</span>
-                </label>
+            )}
+            {patient.email && (
+              <div>
+                <p className="text-xs text-gray-500">อีเมล</p>
+                <p className="font-semibold text-gray-800 flex items-center gap-1"><Mail className="w-4 h-4" /> {patient.email}</p>
               </div>
-              <textarea
-                name="food_type_note"
-                value={formData.food_type_note}
-                onChange={handleChange}
-                rows={2}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500"
-                placeholder="หมายเหตุเพิ่มเติม..."
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                การปรับการเคลื่อนไหว
-              </label>
-              <div className="flex gap-4 mb-2">
-                <label className="flex items-center">
-                  <input
-                    type="radio"
-                    name="movement_status"
-                    value="completed"
-                    checked={formData.movement_status === 'completed'}
-                    onChange={handleChange}
-                    className="mr-2"
-                  />
-                  <span className="px-3 py-1 bg-green-100 text-green-700 rounded-full text-sm">สำเร็จ</span>
-                </label>
-                <label className="flex items-center">
-                  <input
-                    type="radio"
-                    name="movement_status"
-                    value="not_completed"
-                    checked={formData.movement_status === 'not_completed'}
-                    onChange={handleChange}
-                    className="mr-2"
-                  />
-                  <span className="px-3 py-1 bg-red-100 text-red-700 rounded-full text-sm">ไม่สำเร็จ</span>
-                </label>
-                <label className="flex items-center">
-                  <input
-                    type="radio"
-                    name="movement_status"
-                    value="not_in_plan"
-                    checked={formData.movement_status === 'not_in_plan'}
-                    onChange={handleChange}
-                    className="mr-2"
-                  />
-                  <span className="px-3 py-1 bg-gray-100 text-gray-700 rounded-full text-sm">ยังไม่อยู่ในแผน</span>
-                </label>
+            )}
+            {patient.birth_date && (
+              <div>
+                <p className="text-xs text-gray-500">วันเกิด</p>
+                <p className="font-semibold text-gray-800 flex items-center gap-1"><Calendar className="w-4 h-4" /> {formatThaiDate(patient.birth_date)}</p>
               </div>
-              <textarea
-                name="movement_note"
-                value={formData.movement_note}
-                onChange={handleChange}
-                rows={2}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500"
-                placeholder="หมายเหตุเพิ่มเติม..."
-              />
-            </div>
+            )}
+            {patient.age && (
+              <div>
+                <p className="text-xs text-gray-500">อายุ</p>
+                <p className="font-semibold text-gray-800">{patient.age} ปี</p>
+              </div>
+            )}
+            {patient.gender && (
+              <div>
+                <p className="text-xs text-gray-500">เพศ</p>
+                <p className="font-semibold text-gray-800">{patient.gender === 'female' ? 'หญิง' : patient.gender === 'male' ? 'ชาย' : patient.gender}</p>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* 4. คะแนนไม้บรรทัดวัดใจ */}
-        <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-          <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-pink-100 rounded-full flex items-center justify-center text-pink-600 text-sm font-bold">4</span>
-            คะแนนไม้บรรทัดวัดใจ
+        {/* ข้อมูลสุขภาพ */}
+        <div className="bg-white rounded-xl shadow-sm border p-6">
+          <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+            <Heart className="w-5 h-5 text-red-600" /> ข้อมูลสุขภาพ
           </h2>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              ความมั่นใจ (0-10): <span className="text-pink-600 font-bold text-lg">{formData.confidence_score}</span>
-            </label>
-            <input
-              type="range"
-              name="confidence_score"
-              min="0"
-              max="10"
-              value={formData.confidence_score}
-              onChange={handleChange}
-              className="w-full h-3 bg-gray-200 rounded-lg appearance-none cursor-pointer"
-            />
-            <div className="flex justify-between text-xs text-gray-500 mt-2">
-              <span>0 - ไม่มั่นใจเลย</span>
-              <span>5 - ปานกลาง</span>
-              <span>10 - มั่นใจมาก</span>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="flex justify-between items-center py-2 border-b border-gray-100">
+              <span className="text-sm text-gray-600">ระดับความพร้อม</span>
+              <span className={`px-2 py-1 rounded-full text-xs font-semibold ${readinessBadgeClass(patient.pam_level)}`}>
+                {readinessFullText(patient.pam_level)}
+              </span>
             </div>
-            <textarea
-              name="confidence_improvement_plan"
-              value={formData.confidence_improvement_plan}
-              onChange={handleChange}
-              rows={2}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500 mt-4"
-              placeholder="แผนปรับปรุงความมั่นใจ..."
-            />
+            {patient.pam_score != null && (
+              <div className="flex justify-between items-center py-2 border-b border-gray-100">
+                <span className="text-sm text-gray-600">PAM Score</span>
+                <span className="font-bold text-gray-800">{patient.pam_score}</span>
+              </div>
+            )}
+            {patient.zone && (
+              <div className="flex justify-between items-center py-2 border-b border-gray-100">
+                <span className="text-sm text-gray-600">PROMS Zone</span>
+                <span className={`px-2 py-1 rounded-full text-xs font-semibold ${
+                  patient.zone === 'Red Zone' ? 'bg-red-100 text-red-700' :
+                  patient.zone === 'Yellow Zone' ? 'bg-yellow-100 text-yellow-700' :
+                  'bg-green-100 text-green-700'
+                }`}>{patient.zone}</span>
+              </div>
+            )}
+            {patient.current_weight != null && (
+              <div className="flex justify-between items-center py-2 border-b border-gray-100">
+                <span className="text-sm text-gray-600">น้ำหนัก</span>
+                <span className="font-bold text-gray-800">{patient.current_weight} กก.</span>
+              </div>
+            )}
+            {patient.height != null && (
+              <div className="flex justify-between items-center py-2 border-b border-gray-100">
+                <span className="text-sm text-gray-600">ส่วนสูง</span>
+                <span className="font-bold text-gray-800">{patient.height} ซม.</span>
+              </div>
+            )}
+            {patient.bmi != null && (
+              <div className="flex justify-between items-center py-2 border-b border-gray-100">
+                <span className="text-sm text-gray-600">BMI</span>
+                <span className="font-bold text-gray-800">{patient.bmi}</span>
+              </div>
+            )}
+            {patient.waist_circumference != null && (
+              <div className="flex justify-between items-center py-2 border-b border-gray-100">
+                <span className="text-sm text-gray-600">รอบเอว</span>
+                <span className="font-bold text-gray-800">{patient.waist_circumference} ซม.</span>
+              </div>
+            )}
+            {patient.blood_sugar != null && (
+              <div className="flex justify-between items-center py-2 border-b border-gray-100">
+                <span className="text-sm text-gray-600">น้ำตาลในเลือด</span>
+                <span className="font-bold text-gray-800">{patient.blood_sugar} mg/dL</span>
+              </div>
+            )}
+            {patient.hba1c_level != null && (
+              <div className="flex justify-between items-center py-2 border-b border-gray-100">
+                <span className="text-sm text-gray-600">HbA1c</span>
+                <span className="font-bold text-gray-800">{patient.hba1c_level}%</span>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* 5. สรุปข้อมูลการติดตามวันนี้ */}
-        <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
+        {/* เป้าหมายหลัก 4 ประการ */}
+        <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
           <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-orange-100 rounded-full flex items-center justify-center text-orange-600 text-sm font-bold">5</span>
-            สรุปข้อมูลการติดตามวันนี้
+            <Trophy className="w-5 h-5 text-purple-600" />
+            เป้าหมายหลัก 4 ประการ (Core Performance Goals)
+            <span className="text-sm font-normal text-gray-500 ml-2">- เลือก 1 ข้อที่เป็นเป้าหมายหลักของผู้รับบริการ</span>
           </h2>
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                สิ่งที่ทำได้สำเร็จ
-              </label>
-              <textarea
-                name="summary"
-                value={formData.summary}
-                onChange={handleChange}
-                rows={3}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg bg-gray-50 focus:ring-2 focus:ring-orange-500"
-                placeholder="(ระบบจะสรุปอัตโนมัติจากข้อ 3)"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                คำแนะนำเพิ่มเติม
-              </label>
-              <textarea
-                name="recommendations"
-                value={formData.recommendations}
-                onChange={handleChange}
-                rows={4}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
-                placeholder="คำแนะนำสำหรับผู้ป่วย..."
-              />
-            </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {LONG_TERM_GOALS.map((goal) => {
+              const isSelected = primaryGoal === goal.code;
+              return (
+                <label key={goal.code}
+                  className={`relative flex flex-col p-4 rounded-xl border-2 cursor-pointer transition-all ${isSelected
+                    ? 'border-purple-500 bg-purple-50 shadow-md'
+                    : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'}`}>
+                  <div className="flex items-start gap-3">
+                    <div className="mt-1">
+                      {isSelected ? <CheckCircle2 className="w-6 h-6 text-purple-600" /> : <Circle className="w-6 h-6 text-gray-400" />}
+                    </div>
+                    <div className="flex-1">
+                      <p className={`font-bold mb-1 ${isSelected ? 'text-purple-900' : 'text-gray-800'}`}>{goal.name_th}</p>
+                      <p className={`text-sm ${isSelected ? 'text-purple-700' : 'text-gray-600'}`}>{goal.description}</p>
+                    </div>
+                  </div>
+                  <input type="radio" name="primaryGoal" value={goal.code} checked={isSelected}
+                    onChange={(e) => setPrimaryGoal(e.target.value)}
+                    className="hidden" />
+                </label>
+              );
+            })}
+          </div>
+          <div className="mt-4 pt-4 border-t border-gray-200">
+            <label className="block text-sm font-semibold text-gray-700 mb-2">📝 เป้าหมาย(หลัก) - หมายเหตุเพิ่มเติม</label>
+            <textarea value={primaryGoalNote} onChange={(e) => setPrimaryGoalNote(e.target.value)}
+              placeholder="กรอกหมายเหตุหรือคำแนะนำสำหรับเป้าหมายหลัก..."
+              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 resize-none" rows={3} />
+            <p className="text-xs text-gray-500 mt-1">💡 หมายเหตุนี้จะถูกบันทึกกับเป้าหมายหลักของผู้รับบริการ</p>
           </div>
         </div>
 
-        {/* 6. สถานะการติดตาม */}
-        <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-          <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-600 text-sm font-bold">6</span>
-            สถานะการติดตาม
-          </h2>
-          <select
-            name="followup_status"
-            value={formData.followup_status}
-            onChange={handleChange}
-            className="w-full px-4 py-3 border border-gray-300 rounded-lg text-lg focus:ring-2 focus:ring-indigo-500"
-          >
-            <option value="excellent">ดีมาก</option>
-            <option value="good">ดี</option>
-            <option value="fair">พอใช้</option>
-            <option value="needs_improvement">ปรับปรุง</option>
-            <option value="monitoring">เฝ้าระวัง</option>
-          </select>
-        </div>
-
-        {/* ประวัติการติดตามครั้งก่อนๆ (ถ้ามี) */}
-        {pastFollowups.length > 0 && (
-          <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-            <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-              <Calendar className="w-6 h-6 text-gray-600" />
-              📋 ประวัติการติดตาม (สำหรับเปรียบเทียบ)
-            </h2>
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead className="bg-gray-50">
-                  <tr>
-                    <th className="px-4 py-2 text-left text-sm font-semibold">ครั้งที่</th>
-                    <th className="px-4 py-2 text-left text-sm font-semibold">วันที่</th>
-                    <th className="px-4 py-2 text-left text-sm font-semibold">น้ำหนัก</th>
-                    <th className="px-4 py-2 text-left text-sm font-semibold">ความมั่นใจ</th>
-                    <th className="px-4 py-2 text-left text-sm font-semibold">สถานะ</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pastFollowups.map((followup) => (
-                    <tr key={followup.id} className="border-t hover:bg-gray-50">
-                      <td className="px-4 py-2 text-sm">
-                        {followup.followup_round === 0 ? '📋 เริ่มต้น' : `ครั้งที่ ${followup.followup_round}`}
-                      </td>
-                      <td className="px-4 py-2 text-sm">
-                        {new Date(followup.followup_date).toLocaleDateString('th-TH')}
-                      </td>
-                      <td className="px-4 py-2 text-sm">{followup.weight || '-'} กก.</td>
-                      <td className="px-4 py-2 text-sm">{followup.confidence_score || '-'}/10</td>
-                      <td className="px-4 py-2">
-                        <span className={`px-2 py-1 rounded-full text-xs font-semibold ${
-                          followup.followup_status === 'baseline' ? 'bg-purple-100 text-purple-700' :
-                          followup.followup_status === 'excellent' ? 'bg-green-100 text-green-700' :
-                          followup.followup_status === 'good' ? 'bg-blue-100 text-blue-700' :
-                          followup.followup_status === 'fair' ? 'bg-yellow-100 text-yellow-700' :
-                          followup.followup_status === 'needs_improvement' ? 'bg-orange-100 text-orange-700' :
-                          'bg-red-100 text-red-700'
-                        }`}>
-                          {followup.followup_status === 'baseline' ? '📋 ข้อมูลเริ่มต้น' :
-                           followup.followup_status === 'excellent' ? 'ดีมาก' :
-                           followup.followup_status === 'good' ? 'ดี' :
-                           followup.followup_status === 'fair' ? 'พอใช้' :
-                           followup.followup_status === 'needs_improvement' ? 'ปรับปรุง' :
-                           'เฝ้าระวัง'}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        {/* กิจกรรมตามประเภท */}
+        {foodActivities.length > 0 && (
+          <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
+            <h2 className="text-xl font-bold text-gray-800 mb-4">🍚 เป้าหมายรายสัปดาห์ - อาหาร</h2>
+            <div className="space-y-4">
+              {foodActivities.map((activity) => {
+                const defaultDays = DEFAULT_DAYS_BY_LEVEL[patient.pam_level || 'L2'] || 5;
+                const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
+                const currentDays = editedGoals[activity.activity_code]?.target_days || existingGoal?.target_days || defaultDays;
+                return (
+                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
+                    <div className="flex-1">
+                      <p className="font-semibold text-gray-800">{activity.activity_name_th}</p>
+                      {activity.description_th && <p className="text-sm text-gray-500 mt-1">{activity.description_th}</p>}
+                    </div>
+                    <div className="flex items-center gap-4">
+                      {activity.target_value && (
+                        <div>
+                          <label className="block text-xs text-gray-500 mb-1">ค่าเป้าหมาย</label>
+                          <input type="number" step="0.1"
+                            value={editedGoals[activity.activity_code]?.target_value || existingGoal?.target_value?.toString() || activity.target_value}
+                            onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_value', e.target.value)}
+                            className="px-3 py-2 border border-gray-300 rounded-lg text-sm w-24" />
+                        </div>
+                      )}
+                      <div>
+                        <label className="block text-xs text-gray-500 mb-1">วัน/สัปดาห์</label>
+                        <select value={currentDays}
+                          onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
+                          className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                          {[1, 2, 3, 4, 5, 6, 7].map(day => <option key={day} value={day}>{day} วัน</option>)}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
 
-        {/* Submit Button */}
+        {exerciseActivities.length > 0 && (
+          <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
+            <h2 className="text-xl font-bold text-gray-800 mb-4">🧘 เป้าหมายรายสัปดาห์ - ออกกำลังกาย</h2>
+            <div className="space-y-4">
+              {exerciseActivities.map((activity) => {
+                const defaultDays = DEFAULT_DAYS_BY_LEVEL[patient.pam_level || 'L2'] || 5;
+                const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
+                const currentDays = editedGoals[activity.activity_code]?.target_days || existingGoal?.target_days || defaultDays;
+                return (
+                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
+                    <div className="flex-1">
+                      <p className="font-semibold text-gray-800">{activity.activity_name_th}</p>
+                      {activity.description_th && <p className="text-sm text-gray-500 mt-1">{activity.description_th}</p>}
+                    </div>
+                    <div className="flex items-center gap-4">
+                      <div>
+                        <label className="block text-xs text-gray-500 mb-1">นาที/วัน</label>
+                        <input type="number" min="5" max="120" step="5"
+                          value={editedGoals[activity.activity_code]?.target_value || existingGoal?.target_value?.toString() || activity.target_value || '10'}
+                          onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_value', e.target.value)}
+                          className="px-3 py-2 border border-gray-300 rounded-lg text-sm w-24" />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-gray-500 mb-1">วัน/สัปดาห์</label>
+                        <select value={currentDays}
+                          onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
+                          className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                          {[1, 2, 3, 4, 5, 6, 7].map(day => <option key={day} value={day}>{day} วัน</option>)}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {measurementActivities.length > 0 && (
+          <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
+            <h2 className="text-xl font-bold text-gray-800 mb-4">📊 เป้าหมายรายสัปดาห์ - วัดและบันทึก</h2>
+            <div className="space-y-4">
+              {measurementActivities.map((activity) => {
+                const defaultDays = DEFAULT_DAYS_BY_LEVEL[patient.pam_level || 'L2'] || 5;
+                const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
+                const currentDays = editedGoals[activity.activity_code]?.target_days || existingGoal?.target_days || defaultDays;
+                return (
+                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
+                    <div className="flex-1">
+                      <p className="font-semibold text-gray-800">{activity.activity_name_th}</p>
+                      {activity.description_th && <p className="text-sm text-gray-500 mt-1">{activity.description_th}</p>}
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-500 mb-1">วัน/สัปดาห์</label>
+                      <select value={currentDays}
+                        onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
+                        className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                        {[1, 2, 3, 4, 5, 6, 7].map(day => <option key={day} value={day}>{day} วัน</option>)}
+                      </select>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {patient.pam_level === 'L4' && restActivities.length > 0 && (
+          <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
+            <h2 className="text-xl font-bold text-gray-800 mb-4">🌙 เป้าหมายรายสัปดาห์ - พักผ่อน</h2>
+            <div className="space-y-4">
+              {restActivities.map((activity) => {
+                const defaultDays = DEFAULT_DAYS_BY_LEVEL[patient.pam_level || 'L4'] || 5;
+                const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
+                const currentDays = editedGoals[activity.activity_code]?.target_days || existingGoal?.target_days || defaultDays;
+                return (
+                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
+                    <div className="flex-1">
+                      <p className="font-semibold text-gray-800">{activity.activity_name_th}</p>
+                      {activity.description_th && <p className="text-sm text-gray-500 mt-1">{activity.description_th}</p>}
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-500 mb-1">วัน/สัปดาห์</label>
+                      <select value={currentDays}
+                        onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
+                        className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                        {[1, 2, 3, 4, 5, 6, 7].map(day => <option key={day} value={day}>{day} วัน</option>)}
+                      </select>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* หมายเหตุรายสัปดาห์ */}
+        <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
+          <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+            📝 หมายเหตุ(สัปดาห์) - คำแนะนำเพิ่มเติม
+          </h2>
+          <textarea value={weeklyNote} onChange={(e) => setWeeklyNote(e.target.value)}
+            placeholder="กรอกหมายเหตุหรือคำแนะนำสำหรับเป้าหมายรายสัปดาห์ทั้งหมด..."
+            className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 resize-none" rows={4} />
+          <p className="text-xs text-gray-500 mt-2">
+            💡 หมายเหตุนี้จะถูกบันทึกกับทุกกิจกรรมในสัปดาห์นี้ และจะแสดงเมื่อผู้รับบริการบันทึกกิจกรรมรายวัน
+          </p>
+        </div>
+
+        {/* ปุ่มบันทึก */}
         <div className="flex gap-4">
-          <button
-            type="submit"
-            disabled={saving}
-            className="flex-1 bg-gradient-to-r from-purple-500 to-pink-500 text-white font-bold py-4 rounded-xl hover:from-purple-600 hover:to-pink-600 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-          >
+          <button onClick={handleSave} disabled={saving}
+            className="flex-1 bg-gradient-to-r from-green-500 to-emerald-600 text-white font-bold py-4 rounded-xl hover:from-green-600 hover:to-emerald-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2">
             {saving ? (
-              <>
-                <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
-                กำลังบันทึก...
-              </>
+              <><Loader2 className="w-5 h-5 animate-spin" /> กำลังบันทึก...</>
             ) : (
-              <>
-                <Save className="w-5 h-5" />
-                บันทึกข้อมูลเริ่มต้น (ครั้งที่ 0)
-              </>
+              <><Save className="w-5 h-5" /> บันทึกข้อมูลพื้นฐาน</>
             )}
           </button>
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="flex-1 bg-gray-500 text-white font-bold py-4 rounded-xl hover:bg-gray-600 transition-all"
-          >
+          <button onClick={handleBack} className="px-8 py-4 bg-gray-500 text-white font-bold rounded-xl hover:bg-gray-600 transition-all">
             ยกเลิก
           </button>
         </div>
-      </form>
+      </div>
     </div>
+  );
+}
+
+export default function BaselinePage() {
+  return (
+    <Suspense fallback={
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <Loader2 className="w-12 h-12 animate-spin text-blue-500" />
+      </div>
+    }>
+      <BaselineContent />
+    </Suspense>
   );
 }
