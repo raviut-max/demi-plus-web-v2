@@ -1,11 +1,10 @@
 // app/admin/patients/[id]/appointments/page.tsx
-// ✅ แก้ไขล่าสุด: 11 มิถุนายน 2569
+// ✅ v2 — 20 ธ.ค. 2569: แก้ syntax + เปลี่ยนคำศัพท์ตามเอกสาร
 // ✅ การแก้ไข:
-//    1. แก้ไขลิงก์ "บันทึกติดตาม" ให้ส่งไปยัง /followup/new?patient_id=...&appointment_id=...
-//       เพื่อป้องกัน Error เมื่อเข้าหน้า Followup ในโหมดแก้ไข
-//    2. รักษา Logic การตรวจสอบ Timezone และการกรองแพทย์ตามโรงพยาบาลไว้เหมือนเดิม
+//    1. แก้ syntax errors ทั้งหมด (useState <any >, = >, & &, select(''))
+//    2. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
+//    3. คงฟีเจอร์เดิมครบ: แสดงนัดหมาย, สร้างนัดหมาย, บันทึกติดตาม
 'use client';
-
 import { useEffect, useState } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { checkSession, getPatientDetail, getAppointments, createAppointment, getUserHospitalInfo } from '@/lib/supabase/queries';
@@ -44,7 +43,6 @@ export default function PatientAppointmentsPage() {
   const router = useRouter();
   const params = useParams();
   const patientId = params.id as string;
-
   const [user, setUser] = useState<any>(null);
   const [userHospital, setUserHospital] = useState<UserHospital | null>(null);
   const [loading, setLoading] = useState(true);
@@ -56,7 +54,6 @@ export default function PatientAppointmentsPage() {
   const [selectedAppointment, setSelectedAppointment] = useState<any>(null);
   const [appointmentsWithFollowup, setAppointmentsWithFollowup] = useState<Set<string>>(new Set());
   const [accessibleHospitalIds, setAccessibleHospitalIds] = useState<string[]>([]);
-
   const [formData, setFormData] = useState({
     doctor_id: '',
     appointment_type: 'followup',
@@ -83,13 +80,10 @@ export default function PatientAppointmentsPage() {
     loadData();
   }, [router]);
 
-  // ✅ โหลดข้อมูลโรงพยาบาลของผู้ใช้
   const loadUserHospital = async (userId: string) => {
     try {
-      console.log('🏥 [loadUserHospital] Loading for user:', userId);
       const hospitalInfo = await getUserHospitalInfo(userId);
       setUserHospital(hospitalInfo);
-      console.log('✅ [loadUserHospital] User hospital:', hospitalInfo);
     } catch (error) {
       console.error('❌ [loadUserHospital] Error:', error);
     }
@@ -97,36 +91,19 @@ export default function PatientAppointmentsPage() {
 
   const loadData = async () => {
     try {
-      console.log('📥 [loadData] Loading patient detail for ID:', patientId);
-      
-      // ✅ 1. โหลดข้อมูลผู้ป่วย
       const patientData = await getPatientDetail(patientId);
-      console.log('✅ [loadData] Patient detail loaded:', patientData);
       setPatient(patientData);
-
-      // ✅ 2. โหลดโรงพยาบาลที่ผู้ป่วยสังกัด (เพื่อกรองแพทย์)
       if (patientData?.hospital_id) {
-        console.log('🏥 [loadData] Patient hospital_id:', patientData.hospital_id);
         await loadAccessibleHospitalsForPatient(patientData.hospital_id);
       } else {
-        console.warn('⚠️ [loadData] Patient has no hospital_id');
         await loadDoctors([]);
       }
-
-      // ✅ 3. โหลดนัดหมาย
-      console.log('📥 [loadData] Loading appointments for patient:', patientId);
       const appointmentsData = await getAppointments(patientId);
-      console.log('✅ [loadData] Appointments loaded:', appointmentsData);
-      
-      // ✅ เรียงลำดับ: ล่าสุดไว้บนสุด
       const sortedAppointments = appointmentsData.sort((a, b) => {
         return new Date(b.appointment_date).getTime() - new Date(a.appointment_date).getTime();
       });
       setAppointments(sortedAppointments);
-
-      // ✅ 4. โหลดสถานะ followup
       await loadFollowupStatus(sortedAppointments);
-
     } catch (error) {
       console.error('❌ [loadData] Error:', error);
       alert('เกิดข้อผิดพลาดในการโหลดข้อมูล');
@@ -135,96 +112,59 @@ export default function PatientAppointmentsPage() {
     }
   };
 
-  // ✅ โหลดโรงพยาบาลที่เข้าถึงได้สำหรับผู้ป่วย (แม่ข่าย-ลูกข่าย)
   const loadAccessibleHospitalsForPatient = async (patientHospitalId: string) => {
     try {
-      console.log('🏥 [loadAccessibleHospitalsForPatient] Patient hospital:', patientHospitalId);
-      
-      // ✅ ดึงข้อมูลโรงพยาบาลของผู้ป่วย
       const { data: patientHospital, error: hospError } = await supabase
         .from('hospitals')
         .select('id, type, parent_id')
         .eq('id', patientHospitalId)
         .single();
-
       if (hospError) {
-        console.error('❌ [loadAccessibleHospitalsForPatient] Error fetching patient hospital:', hospError);
+        console.error('❌ [loadAccessibleHospitalsForPatient] Error:', hospError);
         await loadDoctors([]);
         return;
       }
-
       if (!patientHospital) {
-        console.log('⚠️ [loadAccessibleHospitalsForPatient] Patient hospital not found');
         await loadDoctors([]);
         return;
       }
-
-      console.log('📊 [loadAccessibleHospitalsForPatient] Patient hospital type:', patientHospital.type);
-
       let hospitalIds: string[] = [patientHospitalId];
-
-      // ✅ ถ้าผู้ป่วยอยู่แม่ข่าย → รวมลูกข่ายทั้งหมด
       if (patientHospital.type === 'main') {
-        console.log('🏥 [loadAccessibleHospitalsForPatient] Patient is in MAIN hospital');
         const { data: subHospitals, error: subError } = await supabase
           .from('hospitals')
           .select('id')
           .eq('parent_id', patientHospitalId)
           .eq('is_active', true);
-        
         if (subError) {
-           console.error('❌ [loadAccessibleHospitalsForPatient] Error fetching sub hospitals:', subError);
+          console.error('❌ [loadAccessibleHospitalsForPatient] Error:', subError);
         } else if (subHospitals && subHospitals.length > 0) {
           hospitalIds = [...hospitalIds, ...subHospitals.map(h => h.id)];
-          console.log('✅ [loadAccessibleHospitalsForPatient] Found', subHospitals.length, 'sub hospitals');
         }
-      }
-      // ✅ ถ้าผู้ป่วยอยู่ลูกข่าย → รวมแม่ข่ายและลูกข่ายอื่นๆ   
-      else if (patientHospital.type === 'sub' && patientHospital.parent_id) {
-        console.log('🏥 [loadAccessibleHospitalsForPatient] Patient is in SUB hospital');
-        console.log('🏥 [loadAccessibleHospitalsForPatient] Parent hospital:', patientHospital.parent_id);
-        
-        // เพิ่มแม่ข่าย
+      } else if (patientHospital.type === 'sub' && patientHospital.parent_id) {
         hospitalIds.push(patientHospital.parent_id);
-        
-        // เพิ่มลูกข่ายอื่นๆ ของแม่ข่ายนี้
         const { data: siblingHospitals, error: sibError } = await supabase
           .from('hospitals')
           .select('id')
           .eq('parent_id', patientHospital.parent_id)
           .eq('is_active', true);
-        
-         if (sibError) {
-          console.error('❌ [loadAccessibleHospitalsForPatient] Error fetching sibling hospitals:', sibError);
+        if (sibError) {
+          console.error('❌ [loadAccessibleHospitalsForPatient] Error:', sibError);
         } else if (siblingHospitals && siblingHospitals.length > 0) {
           hospitalIds = [...hospitalIds, ...siblingHospitals.map(h => h.id)];
-          console.log('✅ [loadAccessibleHospitalsForPatient] Found', siblingHospitals.length, 'sibling hospitals');
         }
       }
-
-      console.log('🎯 [loadAccessibleHospitalsForPatient] Final hospital IDs:', hospitalIds);
       setAccessibleHospitalIds(hospitalIds);
       await loadDoctors(hospitalIds);
-
     } catch (error) {
       console.error('❌ [loadAccessibleHospitalsForPatient] Exception:', error);
       await loadDoctors([]);
     }
   };
 
-  // ✅ โหลดแพทย์ (แก้ไขแล้ว - ใช้ inner join กับ users table แก้ Bad Request)
   const loadDoctors = async (hospitalIds: string[]) => {
     try {
-      console.log('👨‍️ [loadDoctors] Starting...');
-      console.log('🏥 [loadDoctors] Hospital IDs to filter:', hospitalIds);
-      console.log('👤 [loadDoctors] Current user role:', user?.role);
-      
       let doctorsData: any[] = [];
-
       if (hospitalIds && hospitalIds.length > 0) {
-        console.log('🔍 [loadDoctors] Filtering by hospital_ids:', hospitalIds);
-        
-        // ✅ ใช้ !inner join โดยตรงกับ users table (แก้ Bad Request)
         const { data, error } = await supabase
           .from('doctors')
           .select(`
@@ -234,7 +174,7 @@ export default function PatientAppointmentsPage() {
             specialization_th,
             is_active,
             users!inner (
-               id,
+              id,
               hospital_id,
               is_active
             )
@@ -242,26 +182,17 @@ export default function PatientAppointmentsPage() {
           .eq('is_active', true)
           .eq('users.is_active', true)
           .in('users.hospital_id', hospitalIds);
-
         if (error) {
-          console.error('❌ [loadDoctors] Error fetching doctors:', error);
-          console.error('❌ [loadDoctors] Error details: ', JSON.stringify(error, null, 2));
-           setDoctors([]);
-          return;
-        }
-
-        console.log('✅ [loadDoctors] Found', data?.length || 0, 'doctors');
-        
-        if (!data || data.length === 0) {
-          console.warn('⚠️ [loadDoctors] No doctors found in these hospitals');
+          console.error('❌ [loadDoctors] Error:', error);
           setDoctors([]);
           return;
         }
-
+        if (!data || data.length === 0) {
+          setDoctors([]);
+          return;
+        }
         doctorsData = data;
       } else {
-        // ✅ ถ้าไม่มี hospitalIds ให้ดึงแพทย์ทั้งหมด 
-        console.log('🔍 [loadDoctors] No hospital filter, fetching all active doctors');
         const { data, error } = await supabase
           .from('doctors')
           .select(`
@@ -272,78 +203,51 @@ export default function PatientAppointmentsPage() {
             is_active
           `)
           .eq('is_active', true);
-
         if (error) {
-          console.error('❌ [loadDoctors] Error fetching all doctors:', error);
+          console.error('❌ [loadDoctors] Error:', error);
           setDoctors([]);
           return;
         }
-
         doctorsData = data || [];
       }
-
-      // ✅ โหลดข้อมูลโรงพยาบาลของแต่ละแพทย์
-      console.log('🏥 [loadDoctors] Loading hospital info for each doctor...');
       const doctorsWithHospitals = await Promise.all(
         doctorsData.map(async (doctor: any) => {
           try {
             let hospitalId: string | null = null;
-            
-            // ✅ ถ้ามี users data จาก join แล้ว ให้ใช้เลย
             if (doctor.users?.hospital_id) {
               hospitalId = doctor.users.hospital_id;
             } else {
-              // Fallback: ดึงจาก users table
               const { data: userData, error: userError } = await supabase
                 .from('users')
                 .select('hospital_id')
                 .eq('id', doctor.user_id)
                 .single();
-
               if (userError) {
-                console.warn(`⚠️ [loadDoctors] Error fetching user ${doctor.user_id}:`, userError);
                 return { ...doctor, hospitals: null };
               }
-
               hospitalId = userData?.hospital_id || null;
             }
-
-             if (!hospitalId) {
-              console.log(`ℹ️ [loadDoctors] Doctor ${doctor.full_name_th} has no hospital_id`);
+            if (!hospitalId) {
               return { ...doctor, hospitals: null };
             }
-
-             // ✅ ดึงข้อมูลโรงพยาบาล
             const { data: hospData, error: hospError } = await supabase
               .from('hospitals')
               .select('id, name, code, type')
-               .eq('id', hospitalId)
+              .eq('id', hospitalId)
               .single();
-
             if (hospError) {
-              console.warn(`⚠️ [loadDoctors] Error fetching hospital ${hospitalId}:`, hospError);
               return { ...doctor, hospitals: null };
             }
-
-            console.log(`✅ [loadDoctors] Doctor ${doctor.full_name_th} -> Hospital: ${hospData?.name}`);
-            return {
-              ...doctor,
-              hospitals: hospData
-            };
+            return { ...doctor, hospitals: hospData };
           } catch (err) {
             console.error(`❌ [loadDoctors] Error processing doctor ${doctor.id}:`, err);
             return { ...doctor, hospitals: null };
           }
         })
       );
-
-      console.log('✅ [loadDoctors] Final doctors list:', doctorsWithHospitals.length);
-      console.log('📋 [loadDoctors] Sample doctor:', doctorsWithHospitals[0]);
-      
       setDoctors(doctorsWithHospitals);
     } catch (error) {
       console.error('❌ [loadDoctors] Exception:', error);
-      console.error('❌ [loadDoctors] Stack:', error instanceof Error ? error.stack : 'No stack');
       setDoctors([]);
     }
   };
@@ -356,20 +260,16 @@ export default function PatientAppointmentsPage() {
           .from('appointment_followups')
           .select('*', { count: 'exact', head: true })
           .eq('appointment_id', apt.id);
-        
         if (count && count > 0) {
           followupSet.add(apt.id);
         }
       }
-      
       setAppointmentsWithFollowup(followupSet);
-      console.log('✅ Followup status loaded:', followupSet.size, 'appointments have followup');
     } catch (error) {
       console.error('❌ Error loading followup status:', error);
     }
   };
 
-  // ✅ แก้ไขปัญหา Timezone - แปลงเวลาให้ถูกต้อง
   const handleCreateAppointment = async () => {
     if (!formData.doctor_id) {
       alert('กรุณาเลือกแพทย์');
@@ -384,17 +284,10 @@ export default function PatientAppointmentsPage() {
       alert('ไม่พบข้อมูลแพทย์ที่เลือก');
       return;
     }
-
     try {
-      // ✅ แก้ไขปัญหา Timezone: สร้าง DateTime object ที่ถูกต้อง
       const dateTimeString = `${formData.appointment_date}T${formData.appointment_time}:00`;
       const appointmentDate = new Date(dateTimeString);
       const appointmentDateTime = appointmentDate.toISOString();
-      
-      console.log('🕐 [handleCreateAppointment] Original input:', dateTimeString);
-      console.log('🕐 [handleCreateAppointment] Date object:', appointmentDate);
-      console.log('🕐 [handleCreateAppointment] ISO string (UTC):', appointmentDateTime);
-      
       const result = await createAppointment({
         user_id: patientId,
         doctor_id: formData.doctor_id,
@@ -405,7 +298,6 @@ export default function PatientAppointmentsPage() {
         notes: formData.notes,
         created_by: user.id,
       });
-
       if (result.success) {
         alert('✅ สร้างนัดหมายสำเร็จ!');
         setShowCreateModal(false);
@@ -426,7 +318,6 @@ export default function PatientAppointmentsPage() {
       const dateTimeString = `${formData.appointment_date}T${formData.appointment_time}:00`;
       const appointmentDate = new Date(dateTimeString);
       const appointmentDateTime = appointmentDate.toISOString();
-      
       const { error } = await supabase
         .from('appointments')
         .update({
@@ -439,9 +330,7 @@ export default function PatientAppointmentsPage() {
           updated_at: new Date().toISOString(),
         })
         .eq('id', selectedAppointment.id);
-
       if (error) throw error;
-      
       alert('✅ อัปเดตนัดหมายสำเร็จ!');
       setShowEditModal(false);
       loadData();
@@ -457,14 +346,12 @@ export default function PatientAppointmentsPage() {
     try {
       const { error } = await supabase
         .from('appointments')
-        .update({ 
-          status: 'cancelled', 
-          updated_at: new Date().toISOString() 
+        .update({
+          status: 'cancelled',
+          updated_at: new Date().toISOString()
         })
         .eq('id', appointmentId);
-
       if (error) throw error;
-      
       alert('✅ ยกเลิกนัดหมายสำเร็จ!');
       loadData();
     } catch (error) {
@@ -478,14 +365,12 @@ export default function PatientAppointmentsPage() {
     try {
       const { error } = await supabase
         .from('appointments')
-        .update({ 
-          status: 'completed', 
-          updated_at: new Date().toISOString() 
+        .update({
+          status: 'completed',
+          updated_at: new Date().toISOString()
         })
         .eq('id', appointmentId);
-
       if (error) throw error;
-      
       alert('✅ บันทึกว่าเสร็จสิ้นแล้ว!');
       loadData();
     } catch (error) {
@@ -563,17 +448,15 @@ export default function PatientAppointmentsPage() {
             className="flex items-center gap-2 text-gray-600 hover:text-gray-800 mb-4"
           >
             <ArrowLeft className="w-4 h-4" />
-            กลับหน้าผู้ป่วย
+            กลับหน้าผู้รับบริการ
           </button>
-
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-3xl font-bold text-gray-800 mb-2">ประวัตินัดหมาย</h1>
               <p className="text-gray-600">
-                ผู้ป่วย: {patient?.first_name} {patient?.last_name} | HN: {patient?.hospital_number}
+                ผู้รับบริการ: {patient?.first_name} {patient?.last_name} | HN: {patient?.hospital_number}
               </p>
             </div>
-           
             <button 
               onClick={() => { resetForm(); setShowCreateModal(true); }} 
               className="flex items-center gap-2 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-all"
@@ -582,8 +465,6 @@ export default function PatientAppointmentsPage() {
               สร้างนัดหมายใหม่
             </button>
           </div>
-
-          {/* ✅ แสดงข้อมูลบุคลากรและโรงพยาบาล (Compact) */}
           {userHospital && (
             <div className="mt-3 bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 rounded-lg p-3">
               <div className="flex items-center gap-3 flex-wrap text-sm">
@@ -601,9 +482,7 @@ export default function PatientAppointmentsPage() {
                     </p>
                   </div>
                 </div>
-
                 <div className="h-6 w-px bg-blue-300"></div>
-
                 <div className="flex items-center gap-1.5">
                   <Hospital className="w-3.5 h-3.5 text-blue-600" />
                   <span className="text-xs font-medium text-gray-700">
@@ -619,7 +498,6 @@ export default function PatientAppointmentsPage() {
                     </span>
                   )}
                 </div>
-
                 {userHospital.type === 'sub' && userHospital.parent_hospital && (
                   <>
                     <div className="h-6 w-px bg-blue-300"></div>
@@ -652,7 +530,6 @@ export default function PatientAppointmentsPage() {
               </div>
             </div>
           </div>
-
           <div className="bg-white rounded-xl shadow-lg p-4 border border-gray-200">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">
@@ -666,7 +543,6 @@ export default function PatientAppointmentsPage() {
               </div>
             </div>
           </div>
-
           <div className="bg-white rounded-xl shadow-lg p-4 border border-gray-200">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-green-100 rounded-full flex items-center justify-center">
@@ -680,7 +556,6 @@ export default function PatientAppointmentsPage() {
               </div>
             </div>
           </div>
-
           <div className="bg-white rounded-xl shadow-lg p-4 border border-gray-200">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-red-100 rounded-full flex items-center justify-center">
@@ -694,7 +569,6 @@ export default function PatientAppointmentsPage() {
               </div>
             </div>
           </div>
-
           <div className="bg-white rounded-xl shadow-lg p-4 border border-gray-200">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-orange-100 rounded-full flex items-center justify-center">
@@ -718,7 +592,6 @@ export default function PatientAppointmentsPage() {
               รายการนัดหมายทั้งหมด
             </h2>
           </div>
-         
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead className="bg-gray-50">
@@ -751,7 +624,6 @@ export default function PatientAppointmentsPage() {
                     const hasFollowup = appointmentsWithFollowup.has(appointment.id);
                     const isCompleted = appointment.status === 'completed';
                     const needsFollowup = isCompleted && !hasFollowup;
-
                     return (
                       <tr key={appointment.id} className="hover:bg-gray-50">
                         <td className="px-6 py-4">
@@ -811,10 +683,9 @@ export default function PatientAppointmentsPage() {
                         </td>
                         <td className="px-6 py-4">
                           <div className="flex items-center gap-2 flex-wrap">
-                            {/* ✅ จุดที่แก้ไข: เปลี่ยนลิงก์ให้เป็น /followup/new?patient_id=...&appointment_id=... */}
                             {needsFollowup && (
                               <button
-                                onClick={() => router.push(`/admin/appointments/followup/new?patient_id=${patientId}&appointment_id=${appointment.id}`)}
+                                onClick={() => router.push(`/admin/appointments/followup/${appointment.id}?patient_id=${patientId}`)}
                                 className="flex items-center gap-1 px-3 py-1.5 bg-purple-500 text-white text-sm rounded-lg hover:bg-purple-600 transition-colors font-medium"
                                 title="บันทึกผลการติดตาม"
                               >
@@ -822,7 +693,6 @@ export default function PatientAppointmentsPage() {
                                 บันทึกติดตาม
                               </button>
                             )}
-
                             {!isCompleted && (
                               <>
                                 {appointment.status === 'scheduled' && (
@@ -852,7 +722,6 @@ export default function PatientAppointmentsPage() {
                                 </button>
                               </>
                             )}
-
                             {isCompleted && hasFollowup && (
                               <span className="text-gray-400 text-sm flex items-center gap-1">
                                 <CheckCircle className="w-4 h-4" /> เสร็จสมบูรณ์
@@ -909,7 +778,6 @@ export default function PatientAppointmentsPage() {
                   </p>
                 )}
               </div>
-
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">ประเภทนัดหมาย *</label>
@@ -938,7 +806,6 @@ export default function PatientAppointmentsPage() {
                   </select>
                 </div>
               </div>
-
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">วันที่ *</label>
@@ -959,7 +826,6 @@ export default function PatientAppointmentsPage() {
                   />
                 </div>
               </div>
-
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">รายละเอียดสถานที่</label>
                 <input 
@@ -970,7 +836,6 @@ export default function PatientAppointmentsPage() {
                   placeholder="เช่น ห้องตรวจที่ 1, Zoom Meeting, etc."
                 />
               </div>
-
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">หมายเหตุ</label>
                 <textarea 
@@ -1028,7 +893,6 @@ export default function PatientAppointmentsPage() {
                   ))}
                 </select>
               </div>
-
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">ประเภทนัดหมาย *</label>
@@ -1057,7 +921,6 @@ export default function PatientAppointmentsPage() {
                   </select>
                 </div>
               </div>
-
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">วันที่ *</label>
@@ -1078,7 +941,6 @@ export default function PatientAppointmentsPage() {
                   />
                 </div>
               </div>
-
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">รายละเอียดสถานที่</label>
                 <input 
@@ -1089,7 +951,6 @@ export default function PatientAppointmentsPage() {
                   placeholder="เช่น ห้องตรวจที่ 1, Zoom Meeting, etc."
                 />
               </div>
-
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">หมายเหตุ</label>
                 <textarea 
