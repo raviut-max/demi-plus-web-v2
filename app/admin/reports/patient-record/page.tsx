@@ -1,10 +1,11 @@
 // app/admin/reports/patient-record/page.tsx
-// ✅ แก้ไขล่าสุด: 16 พฤศจิกายน 2569
+// ✅ v3 — 20 ธ.ค. 2569: แก้ syntax + เปลี่ยนคำศัพท์ตามเอกสาร
 // ✅ การแก้ไข:
-//    1. ✅ เพิ่ม state totalPatientsCount (นับจาก DB โดยตรง)
-//    2. ✅ แก้ loadHospitals ใช้ count: 'planned' + fallback
-//    3. ✅ แก้การ์ดสรุปใช้ totalPatientsCount (ไม่ใช่ filteredPatients.length)
-//    4. ✅ แก้ Dropdown "ทั้งหมด" ใช้ totalPatientsCount
+//    1. แก้ syntax errors ทั้งหมด (useState <any >, onClick={() = >, & &, p = >, v = >)
+//    2. เปลี่ยน "คนไข้" → "ผู้รับบริการ" (ชื่อไฟล์ zip, หัวข้อหน้า, ตาราง)
+//    3. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ใน UI text
+//    4. เปลี่ยน PAM options: L0-L4 เป็นภาษาไทยตามเอกสาร
+//    5. เปลี่ยน PAM badge สีตามเอกสาร (L1แดง L2เหลือง L3น้ำเงิน L4เขียว)
 'use client';
 import { useEffect, useState, Suspense, useCallback } from 'react';
 import { useRouter, useSearchParams, usePathname } from 'next/navigation';
@@ -19,6 +20,28 @@ import {
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { fetchPatientRecordData, generatePatientPDFBlob, buildRecordMeta } from '@/lib/pdf/patientRecordTemplate';
+
+// ============================================================
+// 🎨 Helpers — ระดับความพร้อม (ตามเอกสารข้อ 2)
+// ============================================================
+const readinessBadgeClass = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'bg-green-100 text-green-700';
+    case 'L3': return 'bg-blue-100 text-blue-700';
+    case 'L2': return 'bg-yellow-100 text-yellow-800';
+    case 'L1': return 'bg-red-100 text-red-700';
+    default: return 'bg-gray-100 text-gray-500';
+  }
+};
+const readinessBadgeText = (level?: string | null) => {
+  switch (level) {
+    case 'L4': return 'ระดับ 4';
+    case 'L3': return 'ระดับ 3';
+    case 'L2': return 'ระดับ 2';
+    case 'L1': return 'ระดับ 1';
+    default: return 'ยังไม่ได้ประเมิน';
+  }
+};
 
 interface Patient {
   id: string;
@@ -38,7 +61,6 @@ interface Patient {
   latest_fpg?: number | null;
   latest_followup_date?: string | null;
 }
-
 interface HospitalData {
   id: string;
   name: string | null;
@@ -78,8 +100,6 @@ function PatientRecordContent() {
   const [batchStatus, setBatchStatus] = useState<'idle' | 'recording' | 'done' | 'error'>('idle');
   const [batchErrorMessage, setBatchErrorMessage] = useState('');
   const [targetFolderName, setTargetFolderName] = useState('');
-
-  // ✅ State ใหม่: จำนวนผู้ป่วยทั้งหมดในโรงพยาบาลที่เลือก (นับจาก DB)
   const [totalPatientsCount, setTotalPatientsCount] = useState(0);
 
   const updateUrlParams = useCallback(() => {
@@ -110,7 +130,6 @@ function PatientRecordContent() {
     setCurrentPage(1);
   }, [selectedHospital, searchTerm, pamFilter, zoneFilter]);
 
-  // ✅ แก้ไข: นับจำนวนผู้ป่วยทั้งหมดจาก DB โดยตรง (ไม่จำกัด pagination)
   const loadTotalPatientsCount = useCallback(async (userId: string, hospitalFilter: string) => {
     try {
       const accessibleIds = await getAccessibleHospitalIds(userId);
@@ -118,14 +137,12 @@ function PatientRecordContent() {
         .from('profiles')
         .select('*', { count: 'planned', head: true })
         .eq('is_active', true);
-
       if (accessibleIds.length > 0 && accessibleIds.length < 100) {
         query = query.in('hospital_id', accessibleIds);
       }
       if (hospitalFilter !== 'all') {
         query = query.eq('hospital_id', hospitalFilter);
       }
-
       const { count } = await query;
       setTotalPatientsCount(count || 0);
       console.log(`📊 [loadTotalPatientsCount] Total: ${count}`);
@@ -135,7 +152,6 @@ function PatientRecordContent() {
     }
   }, []);
 
-  // ✅ แก้ไข: ใช้ count: 'planned' + fallback
   const loadHospitals = async (userId: string) => {
     try {
       const accessibleIds = await getAccessibleHospitalIds(userId);
@@ -144,38 +160,31 @@ function PatientRecordContent() {
         .select('id, name, code, type')
         .eq('is_active', true)
         .order('name', { ascending: true });
-
       if (accessibleIds.length > 0 && accessibleIds.length < 100) {
         query = query.in('id', accessibleIds);
       }
-
       const { data, error } = await query;
       if (error) throw error;
-
       const hospitalsWithCount = await Promise.all(
         (data || []).map(async (h: any) => {
           try {
-            // ✅ ใช้ count: 'planned' (ไม่มี limit 1000)
             const { count } = await supabase
               .from('profiles')
               .select('*', { count: 'planned', head: true })
               .eq('hospital_id', h.id)
               .eq('is_active', true);
-
             return { ...h, patientCount: count || 0 };
           } catch {
             return { ...h, patientCount: 0 };
           }
         })
       );
-
       setHospitals(hospitalsWithCount);
     } catch (error) {
       console.error('❌ [loadHospitals] Error:', error);
     }
   };
 
-  // ✅ แก้ไข: โหลดผู้ป่วยทั้งหมด (ไม่จำกัด pagination) สำหรับการ์ดสรุป
   const loadPatients = async (userId: string) => {
     try {
       const accessibleIds = await getAccessibleHospitalIds(userId);
@@ -184,31 +193,24 @@ function PatientRecordContent() {
         .select(`id, first_name, last_name, hospital_number, age, gender, pam_level, zone, current_weight, blood_sugar, hospital_id, hospitals:hospital_id (name)`)
         .eq('is_active', true)
         .order('first_name', { ascending: true });
-
       if (accessibleIds.length > 0 && accessibleIds.length < 100) {
         query = query.in('hospital_id', accessibleIds);
       }
-
       if (selectedHospital !== 'all') {
         query = query.eq('hospital_id', selectedHospital);
       }
-
       const { data, error } = await query;
       if (error) throw error;
-
       const patientIds = (data || []).map(p => p.id);
       let followupData: any[] = [];
-
       if (patientIds.length > 0) {
         const { data: followups } = await supabase
           .from('appointment_followups')
           .select('user_id, followup_date, weight, blood_sugar_dtx')
           .in('user_id', patientIds)
           .order('followup_date', { ascending: false });
-
         followupData = followups || [];
       }
-
       const patientsWithFollowup = (data || []).map(patient => {
         const patientFollowups = followupData.filter(f => f.user_id === patient.id);
         const latestFollowup = patientFollowups[0];
@@ -220,10 +222,7 @@ function PatientRecordContent() {
           latest_followup_date: latestFollowup?.followup_date || null,
         };
       });
-
       setPatients(patientsWithFollowup);
-
-      // ✅ นับจำนวนผู้ป่วยทั้งหมดจาก DB
       await loadTotalPatientsCount(userId, selectedHospital);
     } catch (error) {
       console.error('❌ [loadPatients] Error:', error);
@@ -274,7 +273,7 @@ function PatientRecordContent() {
 
   const handleExport = () => {
     if (selectedPatients.size === 0) {
-      alert('กรุณาเลือกผู้ป่วยอย่างน้อย 1 คน');
+      alert('กรุณาเลือกผู้รับบริการอย่างน้อย 1 คน');
       return;
     }
     const selectedPatientData = patients.filter(p => selectedPatients.has(p.id));
@@ -302,18 +301,15 @@ function PatientRecordContent() {
     setBatchSuccess(0);
     setBatchFailed(0);
     setTargetFolderName(dirHandle.name);
-
     let successCount = 0;
     let failedCount = 0;
     const errors: string[] = [];
-
     try {
       for (let i = 0; i < exportQueue.length; i++) {
         const patient = exportQueue[i];
         const patientName = `${patient.first_name || ''} ${patient.last_name || ''}`.trim();
         setBatchCurrentName(patientName);
         setBatchProgress(i + 1);
-
         try {
           const pdfBlob = await generatePatientPDF(patient.id);
           const hospitalName = patient.hospitals?.name || 'ไม่ระบุโรงพยาบาล';
@@ -321,12 +317,10 @@ function PatientRecordContent() {
           const firstName = patient.first_name || 'ไม่ระบุชื่อ';
           const lastName = patient.last_name || '';
           const fileName = `${hospitalName}_${hn}_${firstName}_${lastName}`.replace(/\s+/g, '_') + '.pdf';
-
           const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
           const writable = await fileHandle.createWritable();
           await writable.write(pdfBlob);
           await writable.close();
-
           successCount++;
           setBatchSuccess(successCount);
         } catch (error: any) {
@@ -336,7 +330,6 @@ function PatientRecordContent() {
           errors.push(`${patientName}: ${error.message || error}`);
         }
       }
-
       setBatchStatus('done');
       const msg = `✅ บันทึกรายการเสร็จสิ้น!\n\n✓ สำเร็จ: ${successCount} ไฟล์\n✗ ล้มเหลว: ${failedCount} ไฟล์\n\nโฟลเดอร์ปลายทาง: ${dirHandle.name}`;
       if (errors.length > 0) {
@@ -356,7 +349,6 @@ function PatientRecordContent() {
       alert('ไม่มีรายการที่จะบันทึก');
       return;
     }
-
     if (!('showDirectoryPicker' in window)) {
       const confirmed = window.confirm(
         `เบราว์เซอร์ของคุณไม่รองรับการเลือกโฟลเดอร์โดยตรง\n\nระบบจะบันทึกรวมเป็นไฟล์ ZIP (${exportQueue.length} ไฟล์) แทน\n\nต้องการดำเนินการต่อหรือไม่?`
@@ -365,7 +357,6 @@ function PatientRecordContent() {
       await handleBatchRecordAsZip();
       return;
     }
-
     let dirHandle: any;
     try {
       dirHandle = await (window as any).showDirectoryPicker({ mode: 'readwrite', startIn: 'downloads' });
@@ -380,7 +371,6 @@ function PatientRecordContent() {
       if (fallback) await handleBatchRecordAsZip();
       return;
     }
-
     await runBatchSaveToDirectory(dirHandle);
   };
 
@@ -392,23 +382,19 @@ function PatientRecordContent() {
     setBatchSuccess(0);
     setBatchFailed(0);
     setTargetFolderName('ไฟล์ ZIP');
-
     const zip = new JSZip();
     let successCount = 0;
     let failedCount = 0;
-
     try {
       for (let i = 0; i < exportQueue.length; i++) {
         const patient = exportQueue[i];
         setBatchCurrentName(`${patient.first_name || ''} ${patient.last_name || ''}`.trim());
         setBatchProgress(i + 1);
-
         try {
           const pdfBlob = await generatePatientPDF(patient.id);
           const hospitalName = patient.hospitals?.name || 'ไม่ระบุโรงพยาบาล';
           const hn = patient.hospital_number || 'ไม่มีHN';
           const fileName = `${hospitalName}_${hn}_${patient.first_name || ''}_${patient.last_name || ''}`.replace(/\s+/g, '_') + '.pdf';
-
           zip.file(fileName, pdfBlob);
           successCount++;
           setBatchSuccess(successCount);
@@ -417,18 +403,17 @@ function PatientRecordContent() {
           setBatchFailed(failedCount);
         }
       }
-
       setBatchCurrentName('กำลังสร้างไฟล์ ZIP...');
       const zipBlob = await zip.generateAsync({ type: 'blob' });
       const url = URL.createObjectURL(zipBlob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `ระเบียนคนไข้_${new Date().toISOString().slice(0, 10)}.zip`;
+      // ✅ v3: เปลี่ยน "ระเบียนคนไข้" → "ระเบียนผู้รับบริการ"
+      a.download = `ระเบียนผู้รับบริการ_${new Date().toISOString().slice(0, 10)}.zip`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-
       setBatchStatus('done');
       alert(`✅ บันทึกรายการเสร็จสิ้น!\n\n✓ สำเร็จ: ${successCount} ไฟล์\n✗ ล้มเหลว: ${failedCount} ไฟล์\n\nไฟล์ ZIP ถูกดาวน์โหลดแล้ว`);
     } catch (error: any) {
@@ -477,7 +462,6 @@ function PatientRecordContent() {
     );
   };
 
-  // ✅ คำนวณจำนวนผู้ป่วยที่มี/ไม่มีข้อมูลติดตาม (จาก filteredPatients)
   const patientsWithFollowup = filteredPatients.filter(p => p.followup_count && p.followup_count > 0).length;
   const patientsWithoutFollowup = filteredPatients.filter(p => !p.followup_count || p.followup_count === 0).length;
 
@@ -502,7 +486,8 @@ function PatientRecordContent() {
           </button>
           <div className="flex items-center justify-between flex-wrap gap-4">
             <div>
-              <h1 className="text-3xl font-bold text-gray-800 mb-2">📄 ระเบียนคนไข้ (PDF)</h1>
+              {/* ✅ v3: เปลี่ยน "ระเบียนคนไข้" → "ระเบียนผู้รับบริการ" */}
+              <h1 className="text-3xl font-bold text-gray-800 mb-2">📄 ระเบียนผู้รับบริการ (PDF)</h1>
               <p className="text-gray-600">เลือกรายงานและบันทึกรายการเป็น PDF ฉบับสมบูรณ์</p>
             </div>
             <div className="flex items-center gap-4">
@@ -546,7 +531,6 @@ function PatientRecordContent() {
                 onChange={(e) => setSelectedHospital(e.target.value)}
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
               >
-                {/* ✅ ใช้ totalPatientsCount จาก DB */}
                 <option value="all">ทั้งหมด ({totalPatientsCount} คน)</option>
                 {hospitals.map((hospital) => (
                   <option key={hospital.id} value={hospital.id}>
@@ -558,8 +542,8 @@ function PatientRecordContent() {
             <div className="flex items-end">
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 flex-1">
                 <p className="text-sm text-blue-800"><span className="font-semibold">🏥 โรงพยาบาล:</span> {getSelectedHospitalName()}</p>
-                {/* ✅ ใช้ totalPatientsCount จาก DB (ไม่ใช่ filteredPatients.length) */}
-                <p className="text-sm text-blue-600 mt-1"><span className="font-semibold">👥 ผู้ป่วยทั้งหมด:</span> {totalPatientsCount} คน</p>
+                {/* ✅ v3: เปลี่ยน "ผู้ป่วยทั้งหมด" → "ผู้รับบริการทั้งหมด" */}
+                <p className="text-sm text-blue-600 mt-1"><span className="font-semibold">👥 ผู้รับบริการทั้งหมด:</span> {totalPatientsCount} คน</p>
                 <p className="text-sm text-blue-600"><span className="font-semibold">✅ เลือกแล้ว:</span> {selectedPatients.size} คน</p>
                 <div className="mt-2 pt-2 border-t border-blue-200 space-y-1">
                   <p className="text-xs text-green-700 font-medium">✓ มีข้อมูลติดตาม: <span className="font-bold">{patientsWithFollowup}</span> คน</p>
@@ -605,14 +589,15 @@ function PatientRecordContent() {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2"><Filter className="w-4 h-4 inline mr-1" /> PAM Level</label>
+              <label className="block text-sm font-medium text-gray-700 mb-2"><Filter className="w-4 h-4 inline mr-1" /> ระดับความพร้อม</label>
+              {/* ✅ v3: เปลี่ยน PAM options เป็นภาษาไทยตามเอกสาร */}
               <select value={pamFilter} onChange={(e) => setPamFilter(e.target.value)} className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500">
                 <option value="all">ทั้งหมด</option>
-                <option value="L0">L0 - ไม่ทราบ</option>
-                <option value="L1">L1 - Deny</option>
-                <option value="L2">L2 - General</option>
-                <option value="L3">L3 - Intensive</option>
-                <option value="L4">L4 - Champion</option>
+                <option value="L0">L0 - ยังไม่ได้ประเมิน</option>
+                <option value="L1">L1 - ไม่ยอมรับ</option>
+                <option value="L2">L2 - ทั่วไป</option>
+                <option value="L3">L3 - เข้มข้น</option>
+                <option value="L4">L4 - แชมป์เปี้ยน</option>
               </select>
             </div>
             <div>
@@ -627,7 +612,7 @@ function PatientRecordContent() {
           </div>
         </div>
 
-        {/* ตารางผู้ป่วย */}
+        {/* ตารางผู้รับบริการ */}
         <div className="bg-white rounded-xl shadow-lg border overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full">
@@ -646,7 +631,7 @@ function PatientRecordContent() {
                   <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">ชื่อ-นามสกุล</th>
                   <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">HN</th>
                   <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">อายุ/เพศ</th>
-                  <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">PAM</th>
+                  <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">ระดับความพร้อม</th>
                   <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">Zone</th>
                   <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">ติดตาม</th>
                   <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">น้ำหนัก</th>
@@ -659,7 +644,8 @@ function PatientRecordContent() {
                   <tr>
                     <td colSpan={10} className="px-6 py-12 text-center text-gray-500">
                       <Users className="w-12 h-12 mx-auto mb-4 text-gray-300" />
-                      <p>ไม่พบข้อมูลผู้ป่วย</p>
+                      {/* ✅ v3: เปลี่ยน "ไม่พบข้อมูลผู้ป่วย" → "ไม่พบข้อมูลผู้รับบริการ" */}
+                      <p>ไม่พบข้อมูลผู้รับบริการ</p>
                     </td>
                   </tr>
                 ) : (
@@ -688,13 +674,10 @@ function PatientRecordContent() {
                       <td className="px-6 py-4"><span className="font-mono text-sm">{patient.hospital_number || '-'}</span></td>
                       <td className="px-6 py-4 text-sm text-gray-700">{patient.age || '-'} ปี / {patient.gender === 'female' ? 'หญิง' : 'ชาย'}</td>
                       <td className="px-6 py-4">
-                        <span className={`px-2 py-1 rounded-full text-xs font-semibold ${
-                          patient.pam_level === 'L4' ? 'bg-purple-100 text-purple-700' :
-                          patient.pam_level === 'L3' ? 'bg-blue-100 text-blue-700' :
-                          patient.pam_level === 'L2' ? 'bg-green-100 text-green-700' :
-                          patient.pam_level === 'L1' ? 'bg-yellow-100 text-yellow-700' :
-                          'bg-gray-100 text-gray-700'
-                        }`}>{patient.pam_level || 'L0'}</span>
+                        {/* ✅ v3: ใช้ readinessBadgeClass/Text แทน hardcode */}
+                        <span className={`px-2 py-1 rounded-full text-xs font-semibold ${readinessBadgeClass(patient.pam_level)}`}>
+                          {readinessBadgeText(patient.pam_level)}
+                        </span>
                       </td>
                       <td className="px-6 py-4">
                         <span className={`px-2 py-1 rounded-full text-xs font-semibold ${
