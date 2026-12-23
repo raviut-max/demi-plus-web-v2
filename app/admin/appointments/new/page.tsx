@@ -1,9 +1,9 @@
 // app/admin/appointments/new/page.tsx
-// ✅ v10 — 23 พ.ย. 2569: แก้ syntax error (space ใน identifier/&&/scope) + auto-select ไม่พึ่ง cache รพ.
-// ✅ Flow: URL(?patient_id,?coach_id,?from) → STEP1 fetchPatientById(fallback chain)
-//          → STEP2 enrich(query แยกตาราง) → STEP3 computePatientNetwork
-//          → STEP4 fetchCoachNetworkList(embed+3-step) → STEP5 ล็อกโค้ช
-// ✅ ไม่มี Debug Panel (เหลือเฉพาะ console.log เบื้องหลัง)
+// ✅ v11 — 20 ธ.ค. 2569: แก้ syntax errors + เปลี่ยน "ผู้ป่วย"→"ผู้รับบริการ"
+// ✅ การแก้ไข:
+//    1. แก้ syntax errors ทั้งหมด (doc s, = >, hosp ital_type, NewAppo intmentPage, className= "...")
+//    2. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ในข้อความ UI
+//    3. คงฟีเจอร์เดิมครบ: auto-select, coach network, validation
 'use client';
 import { useState, useEffect, useMemo, useRef, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -56,7 +56,7 @@ interface Patient {
 }
 
 // =====================================================
-// 🧰 SELECT CHAINS (fallback กัน 400 — ไม่มี id_card/ไม่มี embed ใน profiles)
+// 🧰 SELECT CHAINS (fallback กัน 400)
 // =====================================================
 const PATIENT_SELECTS = [
   'id, first_name, last_name, hospital_number, hospital_id, coach_id',
@@ -64,7 +64,6 @@ const PATIENT_SELECTS = [
   'id, first_name, last_name, hospital_number',
 ];
 const HOSPITAL_SELECTS = ['id, name, code, type, parent_id', 'id, name, type, parent_id', 'id, name'];
-// embed ที่ appointments/view พิสูจน์แล้วว่าใช้ได้ผล
 const COACH_EMBED_SELECTS = [
   'id, user_id, full_name_th, specialization_th, is_active, users!doctors_user_id_fkey (hospital_id, hospitals (id, name, type))',
   'id, user_id, full_name_th, is_active, users!doctors_user_id_fkey (hospital_id, hospitals (id, name))',
@@ -83,9 +82,6 @@ function normalizeCoach(d: any): Coach {
   };
 }
 
-// =====================================================
-// 🧰 STEP 1: fetchPatientById — fallback chain
-// =====================================================
 async function fetchPatientById(id: string): Promise<Patient | null> {
   for (const sel of PATIENT_SELECTS) {
     const { data, error } = await supabase
@@ -99,9 +95,6 @@ async function fetchPatientById(id: string): Promise<Patient | null> {
   return null;
 }
 
-// =====================================================
-// 🧰 STEP 2 helpers: query แยกตาราง (ไม่ embed) — แบบ dashboard
-// =====================================================
 async function fetchHospitalById(id: string): Promise<Hospital | null> {
   if (!id) return null;
   for (const sel of HOSPITAL_SELECTS) {
@@ -117,7 +110,7 @@ async function fetchUserExtras(userId: string): Promise<{ id_card?: string; phon
     const { data, error } = await supabase.from('users').select(sel).eq('id', userId).maybeSingle();
     if (!error && data) return data as any;
   }
-  return {}; // non-fatal
+  return {};
 }
 
 async function loadAllHospitals(): Promise<Hospital[]> {
@@ -126,14 +119,10 @@ async function loadAllHospitals(): Promise<Hospital[]> {
   return (data || []) as Hospital[];
 }
 
-// =====================================================
-// 🧰 STEP 3: computePatientNetwork — main → [ตัวเอง+ลูกข่าย] / sub → [ตัวเอง+แม่ข่าย]
-// =====================================================
 function computePatientNetwork(patient: Patient, allHospitals: Hospital[]): { ids: string[]; label: string } {
   if (!patient.hospital_id) return { ids: [], label: '-' };
   const h = allHospitals.find((x) => x.id === patient.hospital_id);
   if (!h) return { ids: [patient.hospital_id], label: patient.hospital_name || '-' };
-
   const rootId = h.type === 'main' ? h.id : h.parent_id || h.id;
   const net = allHospitals.filter((x) => x.id === rootId || x.parent_id === rootId);
   const main = net.find((x) => x.id === rootId);
@@ -141,12 +130,8 @@ function computePatientNetwork(patient: Patient, allHospitals: Hospital[]): { id
   return { ids: net.map((x) => x.id), label };
 }
 
-// =====================================================
-// 🧰 STEP 4: fetchCoachNetworkList — embed (primary) + 3-step (fallback)
-// =====================================================
 async function fetchCoachNetworkList(scopeIds: string[]): Promise<Coach[]> {
   if (!scopeIds.length) return [];
-
   // ---- A) embed query ----
   for (const sel of COACH_EMBED_SELECTS) {
     const { data, error } = await supabase
@@ -159,7 +144,6 @@ async function fetchCoachNetworkList(scopeIds: string[]): Promise<Coach[]> {
       return inNet.sort((a, b) => (a.full_name_th || '').localeCompare(b.full_name_th || '', 'th'));
     }
   }
-
   // ---- B) 3-step query ----
   const { data: docs } = await supabase
     .from('doctors')
@@ -190,9 +174,6 @@ async function fetchCoachNetworkList(scopeIds: string[]): Promise<Coach[]> {
     .sort((a, b) => (a.full_name_th || '').localeCompare(b.full_name_th || '', 'th'));
 }
 
-// =====================================================
-// 🧰 STEP 5: fetchCoachByAnyId — fallback (user_id แล้ว id)
-// =====================================================
 async function fetchCoachByAnyId(id: string): Promise<Coach | null> {
   if (!id) return null;
   for (const col of ['user_id', 'id']) {
@@ -221,13 +202,10 @@ async function fetchCoachByAnyId(id: string): Promise<Coach | null> {
 function NewAppointmentContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-
-  // ---- URL params ----
   const urlFrom = searchParams.get('from') || '';
   const urlPatientId = searchParams.get('patient_id') || '';
   const urlCoachId = searchParams.get('coach_id') || '';
 
-  // ✅ Navigation: กลับหน้าที่เรียก
   const backUrl = useMemo(() => {
     if (urlFrom === 'care-pathway-dashboard') return '/admin/care-pathway-dashboard';
     if (urlFrom === 'appointments-view') return '/admin/appointments/view';
@@ -236,39 +214,29 @@ function NewAppointmentContent() {
   }, [urlFrom, urlPatientId]);
 
   const staffDropdownRef = useRef<HTMLDivElement>(null);
-
-  // ---- States ----
   const [user, setUser] = useState<any>(null);
   const [userHospital, setUserHospital] = useState<UserHospital | null>(null);
   const [allHospitals, setAllHospitals] = useState<Hospital[]>([]);
-
   const [lockedPatient, setLockedPatient] = useState<Patient | null>(null);
   const [lockedCoach, setLockedCoach] = useState<Coach | null>(null);
   const [networkCoaches, setNetworkCoaches] = useState<Coach[]>([]);
   const [scopeLabel, setScopeLabel] = useState('');
   const [coachMissingWarning, setCoachMissingWarning] = useState(false);
-
   const [loading, setLoading] = useState(true);
   const [autoLoading, setAutoLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState('');
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
-
   const [staffSearchTerm, setStaffSearchTerm] = useState('');
   const [isStaffDropdownOpen, setIsStaffDropdownOpen] = useState(false);
-
   const [formData, setFormData] = useState({
     patient_id: '', staff_id: '', appointment_type: 'follow_up',
     appointment_date: '', appointment_time: '', duration_minutes: 30,
     location: 'clinic', notes: '',
   });
-
   const autoAppliedRef = useRef(false);
 
-  // =====================================================
-  // 📥 AUTH + โหลด cache รพ. (ไม่บล็อก auto-select)
-  // =====================================================
   useEffect(() => {
     const userData = checkSession();
     if (!userData) { router.push('/admin/login'); return; }
@@ -290,7 +258,6 @@ function NewAppointmentContent() {
     })();
   }, [router]);
 
-  // click outside
   useEffect(() => {
     const fn = (ev: MouseEvent) => {
       if (staffDropdownRef.current && !staffDropdownRef.current.contains(ev.target as Node))
@@ -300,18 +267,12 @@ function NewAppointmentContent() {
     return () => document.removeEventListener('mousedown', fn);
   }, []);
 
-  // =====================================================
-  // ✅ AUTO-SELECT: STEP1→2→3→4→5
-  // =====================================================
   const runAutoSelect = useCallback(async () => {
     if (!urlPatientId) { setError('ไม่พบ ?patient_id ใน URL — กรุณาเข้าจากลิงก์ที่ถูกต้อง'); return; }
     setAutoLoading(true); setError('');
     try {
-      // STEP 1
       const p = await fetchPatientById(urlPatientId);
-      if (!p) { setError(`ไม่พบข้อมูลผู้ป่วย (id: ${urlPatientId})`); return; }
-
-      // STEP 2
+      if (!p) { setError(`ไม่พบข้อมูลผู้รับบริการ (id: ${urlPatientId})`); return; }
       const h = await fetchHospitalById(p.hospital_id || '');
       const parent = h?.parent_id ? await fetchHospitalById(h.parent_id) : undefined;
       const extras = await fetchUserExtras(p.id);
@@ -322,16 +283,10 @@ function NewAppointmentContent() {
       };
       setLockedPatient(enriched);
       setFormData((prev) => ({ ...prev, patient_id: enriched.id }));
-
-      // STEP 3
       const { ids, label } = computePatientNetwork(enriched, allHospitals);
       setScopeLabel(label);
-
-      // STEP 4
       const list = await fetchCoachNetworkList(ids);
       setNetworkCoaches(list);
-
-      // STEP 5 — urlCoachId > profiles.coach_id
       const targetCoachId = urlCoachId || enriched.coach_id || '';
       if (targetCoachId) {
         let found = list.find((c) => c.user_id === targetCoachId) || null;
@@ -363,9 +318,6 @@ function NewAppointmentContent() {
     void runAutoSelect();
   }, [loading, urlPatientId, runAutoSelect]);
 
-  // =====================================================
-  // ⚙️ HANDLERS
-  // =====================================================
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
@@ -413,7 +365,7 @@ function NewAppointmentContent() {
 
   const validateForm = (): boolean => {
     const errors: Record<string, string> = {};
-    if (!formData.patient_id) errors.patient_id = 'กรุณาเลือกผู้ป่วย';
+    if (!formData.patient_id) errors.patient_id = 'กรุณาเลือกผู้รับบริการ';
     if (!formData.staff_id) errors.staff_id = 'กรุณาเลือกแพทย์/เจ้าหน้าที่';
     if (!formData.appointment_date) errors.appointment_date = 'กรุณาเลือกวันที่';
     if (!formData.appointment_time) errors.appointment_time = 'กรุณาเลือกเวลา';
@@ -448,9 +400,6 @@ function NewAppointmentContent() {
 
   const typeBadge = (t?: 'main' | 'sub') => t === 'main' ? ' (แม่ข่าย)' : t === 'sub' ? ' (ลูกข่าย)' : '';
 
-  // =====================================================
-  // 🎨 RENDER
-  // =====================================================
   if (success) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -462,7 +411,6 @@ function NewAppointmentContent() {
       </div>
     );
   }
-
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -476,7 +424,6 @@ function NewAppointmentContent() {
 
   return (
     <div className="min-h-screen bg-gray-50 pb-12">
-      {/* Header */}
       <div className="bg-white shadow-sm border-b border-gray-200">
         <div className="max-w-5xl mx-auto px-4 py-6">
           <button onClick={() => router.push(backUrl)} className="flex items-center gap-2 text-gray-600 hover:text-gray-800 mb-4">
@@ -488,7 +435,7 @@ function NewAppointmentContent() {
                 <span className="bg-red-100 text-red-600 p-2 rounded-lg"><CalendarPlus className="w-6 h-6" /></span>
                 สร้างนัดหมายใหม่
               </h1>
-              <p className="text-gray-600 mt-1">กำหนดนัดหมายผู้ป่วยกับแพทย์หรือเจ้าหน้าที่</p>
+              <p className="text-gray-600 mt-1">กำหนดนัดหมายผู้รับบริการกับแพทย์หรือเจ้าหน้าที่</p>
             </div>
             <div className="flex items-center gap-4 flex-wrap">
               {userHospital && (
@@ -516,15 +463,15 @@ function NewAppointmentContent() {
         {autoLoading && (
           <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center gap-3 text-blue-700 text-sm">
             <Loader2 className="w-5 h-5 animate-spin" />
-            กำลังโหลดข้อมูลผู้ป่วยและรายชื่อผู้ดูแล...
+            กำลังโหลดข้อมูลผู้รับบริการและรายชื่อผู้ดูแล...
           </div>
         )}
 
-        {/* ===== SECTION 1: ผู้ป่วย (ล็อกอัตโนมัติ) ===== */}
+        {/* SECTION 1: ผู้รับบริการ */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 flex-wrap">
             <span className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center text-blue-600 text-sm font-bold">1</span>
-            ผู้ป่วย <span className="text-red-500">*</span>
+            ผู้รับบริการ <span className="text-red-500">*</span>
             {lockedPatient && <span className="px-2 py-0.5 bg-green-100 text-green-700 rounded-full text-xs font-semibold">เลือกอัตโนมัติจากลิงก์ ✓</span>}
           </h2>
           {lockedPatient ? (
@@ -535,7 +482,7 @@ function NewAppointmentContent() {
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-green-600 mb-1 flex items-center gap-1">
-                    <CheckCircle className="w-3.5 h-3.5" /> ผู้ป่วยที่ต้องการนัดหมาย
+                    <CheckCircle className="w-3.5 h-3.5" /> ผู้รับบริการที่ต้องการนัดหมาย
                   </p>
                   <p className="text-lg font-bold text-gray-800">{lockedPatient.first_name} {lockedPatient.last_name}</p>
                   <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-600">
@@ -558,7 +505,7 @@ function NewAppointmentContent() {
             </div>
           ) : (
             <div className="text-center py-6 text-gray-500">
-              <p className="mb-3">ไม่พบข้อมูลผู้ป่วย</p>
+              <p className="mb-3">ไม่พบข้อมูลผู้รับบริการ</p>
               <button type="button" onClick={() => { autoAppliedRef.current = false; void runAutoSelect(); }}
                 className="px-4 py-2 bg-blue-500 text-white rounded-lg text-sm hover:bg-blue-600 flex items-center gap-1 mx-auto">
                 <RefreshCw className="w-4 h-4" /> ลองใหม่อีกครั้ง
@@ -567,7 +514,7 @@ function NewAppointmentContent() {
           )}
         </div>
 
-        {/* ===== SECTION 2: ผู้ดูแล ===== */}
+        {/* SECTION 2: ผู้ดูแล */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 flex-wrap">
             <span className="w-8 h-8 bg-purple-100 rounded-full flex items-center justify-center text-purple-600 text-sm font-bold">2</span>
@@ -575,7 +522,6 @@ function NewAppointmentContent() {
             {lockedCoach && <span className="px-2 py-0.5 bg-green-100 text-green-700 rounded-full text-xs font-semibold">เลือกอัตโนมัติ ✓</span>}
             {coachMissingWarning && !lockedCoach && <span className="px-2 py-0.5 bg-amber-100 text-amber-700 rounded-full text-xs font-semibold">กรุณาเลือกผู้ดูแล</span>}
           </h2>
-
           {lockedCoach ? (
             <div className="border-2 border-purple-300 bg-purple-50/60 rounded-xl p-5">
               <div className="flex items-start justify-between gap-4 flex-wrap">
@@ -604,7 +550,7 @@ function NewAppointmentContent() {
                 </div>
                 <button type="button" onClick={handleUnlockCoach}
                   className="px-3 py-1.5 text-xs border border-purple-300 bg-white text-purple-700 rounded-lg hover:bg-purple-100 transition-colors flex items-center gap-1"
-                  title="เลือกผู้ดูแลท่านอื่นในเครือข่ายโรงพยาบาลของผู้ป่วย">
+                  title="เลือกผู้ดูแลท่านอื่นในเครือข่ายโรงพยาบาลของผู้รับบริการ">
                   <RefreshCw className="w-3 h-3" /> เปลี่ยนผู้ดูแล
                 </button>
               </div>
@@ -623,7 +569,7 @@ function NewAppointmentContent() {
                 <div className="absolute z-20 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-xl max-h-80 overflow-y-auto">
                   <div className="px-4 py-2 bg-purple-50 border-b border-purple-100 text-xs text-purple-800 font-medium flex items-center gap-2 sticky top-0">
                     <Building2 className="w-3 h-3" />
-                    ขอบเขต: เครือข่าย รพ.ผู้ป่วย — <strong>{scopeLabel}</strong> ({networkCoaches.length} คน)
+                    ขอบเขต: เครือข่าย รพ.ผู้รับบริการ — <strong>{scopeLabel}</strong> ({networkCoaches.length} คน)
                   </div>
                   {filteredCoaches.length > 0 ? (
                     filteredCoaches.map((c) => (
@@ -650,7 +596,7 @@ function NewAppointmentContent() {
           )}
         </div>
 
-        {/* ===== SECTION 3: รายละเอียด ===== */}
+        {/* SECTION 3: รายละเอียด */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <span className="w-8 h-8 bg-orange-100 rounded-full flex items-center justify-center text-orange-600 text-sm font-bold">3</span>
@@ -706,9 +652,6 @@ function NewAppointmentContent() {
   );
 }
 
-// =====================================================
-// 🎁 Default Export with Suspense
-// =====================================================
 export default function NewAppointmentPage() {
   return (
     <Suspense fallback={
