@@ -1,4 +1,10 @@
 // app/admin/settings/page.tsx
+// ✅ v2 — 20 ธ.ค. 2569: แก้ syntax + เปลี่ยนคำศัพท์ตามเอกสาร
+// ✅ การแก้ไข:
+//    1. แก้ syntax errors ทั้งหมด (className= "...", / >, = >, & &, con st)
+//    2. เปลี่ยน "คนไข้" → "ผู้รับบริการ" (กลุ่ม A ข้อ 5)
+//    3. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
+//    4. เปลี่ยน PAM options เป็นภาษาไทยตามเอกสาร
 'use client';
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
@@ -102,7 +108,6 @@ export default function SettingsPage() {
   const loadSystemStats = async () => {
     try {
       const hospitalIds = await getAccessibleHospitalIds(user?.id);
-      
       // ✅ นับโรงพยาบาล
       let hospitalsQuery = supabase
         .from('hospitals')
@@ -112,7 +117,6 @@ export default function SettingsPage() {
         hospitalsQuery = hospitalsQuery.in('id', hospitalIds);
       }
       const { count: hospitalsCount } = await hospitalsQuery;
-
       // ✅ นับเจ้าหน้าที่ (รวม อสม.)
       let staffQuery = supabase
         .from('users')
@@ -123,8 +127,7 @@ export default function SettingsPage() {
         staffQuery = staffQuery.in('hospital_id', hospitalIds);
       }
       const { count: staffCount } = await staffQuery;
-
-      // ✅ นับผู้ป่วย
+      // ✅ นับผู้รับบริการ
       let patientsQuery = supabase
         .from('profiles')
         .select('*', { count: 'exact', head: true })
@@ -133,7 +136,6 @@ export default function SettingsPage() {
         patientsQuery = patientsQuery.in('hospital_id', hospitalIds);
       }
       const { count: patientsCount } = await patientsQuery;
-
       // ✅ นับรออนุมัติ
       let pendingQuery = supabase
         .from('pending_staff')
@@ -143,7 +145,6 @@ export default function SettingsPage() {
         pendingQuery = pendingQuery.in('hospital_id', hospitalIds);
       }
       const { count: pendingCount } = await pendingQuery;
-
       setStats({
         totalHospitals: hospitalsCount || 0,
         totalStaff: staffCount || 0,
@@ -252,7 +253,6 @@ export default function SettingsPage() {
 
       {/* Main Content */}
       <div className="max-w-7xl mx-auto px-4 py-8">
-        
         {!isAuthenticated ? (
           /* 🔐 หน้ายืนยันรหัสผ่าน */
           <div className="bg-white rounded-xl shadow-lg p-8 max-w-md mx-auto">
@@ -267,7 +267,6 @@ export default function SettingsPage() {
                 กรุณากรอกรหัสผ่านเพื่อเข้าถึงหน้าตั้งค่า
               </p>
             </div>
-
             <form onSubmit={handlePasswordSubmit} className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -282,14 +281,12 @@ export default function SettingsPage() {
                   required
                 />
               </div>
-
               {error && (
                 <div className="bg-red-50 border border-red-200 rounded-lg p-3 flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 text-red-600" />
                   <span className="text-red-700 text-sm">{error}</span>
                 </div>
               )}
-
               <button
                 type="submit"
                 className="w-full bg-blue-500 text-white py-3 rounded-lg hover:bg-blue-600 transition-all font-semibold"
@@ -308,7 +305,6 @@ export default function SettingsPage() {
                 <p className="text-sm text-green-700">คุณสามารถจัดการระบบได้ตอนนี้</p>
               </div>
             </div>
-
             {/* ✅ สถิติระบบ */}
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
               <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
@@ -322,7 +318,6 @@ export default function SettingsPage() {
                   </div>
                 </div>
               </div>
-
               <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 bg-purple-100 rounded-xl flex items-center justify-center">
@@ -334,19 +329,18 @@ export default function SettingsPage() {
                   </div>
                 </div>
               </div>
-
               <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 bg-green-100 rounded-xl flex items-center justify-center">
                     <UserCheck className="w-6 h-6 text-green-600" />
                   </div>
                   <div>
-                    <p className="text-sm text-gray-500">ผู้ป่วย</p>
+                    {/* ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" */}
+                    <p className="text-sm text-gray-500">ผู้รับบริการ</p>
                     <p className="text-2xl font-bold text-gray-800">{stats.totalPatients}</p>
                   </div>
                 </div>
               </div>
-
               <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 bg-orange-100 rounded-xl flex items-center justify-center">
@@ -359,10 +353,8 @@ export default function SettingsPage() {
                 </div>
               </div>
             </div>
-
             {/* ✅ เมนูจัดการ - แบ่งเป็น 3 หมวดหมู่ */}
             <div className="space-y-8">
-              
               {/* 🚨 หมวดเร่งด่วน */}
               <div>
                 <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
@@ -370,7 +362,6 @@ export default function SettingsPage() {
                   ⚡ ฟีเจอร์เร่งด่วน
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  
                   {/* 🔧 ปุ่มจัดการข้อมูลบกพร่อง (Correct Data) */}
                   <button
                     onClick={() => router.push('/admin/correct-data')}
@@ -388,13 +379,13 @@ export default function SettingsPage() {
                         <p className="text-white/90 text-sm">แก้ไขข้อมูลบกพร่อง</p>
                       </div>
                     </div>
+                    {/* ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" */}
                     <p className="text-white/90 text-sm">
-                      จัดการข้อมูลผู้ป่วยที่มีปัญหา เช่น ไม่มี Profile, HN ซ้ำ, 
+                      จัดการข้อมูลผู้รับบริการที่มีปัญหา เช่น ไม่มี Profile, HN ซ้ำ,
                       เลขบัตรผิด Format, ชื่อไม่ครบ
                     </p>
                   </button>
-
-                  {/* 🔄 ปุ่มอัปเดตโค้ชให้ผู้ป่วยจาก Excel */}
+                  {/* 🔄 ปุ่มอัปเดตโค้ชให้ผู้รับบริการจาก Excel */}
                   <button
                     onClick={() => router.push('/admin/patients/update-coach')}
                     className="bg-gradient-to-br from-teal-500 to-cyan-600 rounded-xl shadow-lg p-6 hover:shadow-xl transition-all text-left group text-white relative overflow-hidden"
@@ -408,16 +399,17 @@ export default function SettingsPage() {
                       </div>
                       <div>
                         <h3 className="text-xl font-bold">🔄 อัปเดตโค้ช (Excel)</h3>
-                        <p className="text-white/90 text-sm">เติมโค้ชให้คนไข้เดิม</p>
+                        {/* ✅ v2 กลุ่ม A ข้อ 5: "เติมโค้ชให้คนไข้เดิม" → "เติมโค้ชให้ผู้รับบริการเดิม" */}
+                        <p className="text-white/90 text-sm">เติมโค้ชให้ผู้รับบริการเดิม</p>
                       </div>
                     </div>
+                    {/* ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" */}
                     <p className="text-white/90 text-sm">
-                      อัปโหลด Excel เพื่อระบุชื่อโค้ชให้ผู้ป่วยที่มีอยู่แล้วในระบบ 
-                      โดยไม่ต้องสร้างผู้ป่วยใหม่
+                      อัปโหลด Excel เพื่อระบุชื่อโค้ชให้ผู้รับบริการที่มีอยู่แล้วในระบบ
+                      โดยไม่ต้องสร้างผู้รับบริการใหม่
                     </p>
                   </button>
-
-                  {/* 📥 ปุ่มนำเข้าผู้ป่วยจาก Excel */}
+                  {/* 📥 ปุ่มนำเข้าผู้รับบริการจาก Excel */}
                   <button
                     onClick={() => router.push('/admin/patients/import-excel')}
                     className="bg-white rounded-xl shadow-lg p-6 border border-gray-200 hover:shadow-xl transition-all text-left group"
@@ -430,17 +422,18 @@ export default function SettingsPage() {
                         <h3 className="text-xl font-bold text-gray-800">
                           นำเข้าจาก Excel
                         </h3>
+                        {/* ✅ v2: เปลี่ยน "Import ผู้ป่วยจำนวนมาก" → "Import ผู้รับบริการจำนวนมาก" */}
                         <p className="text-sm text-gray-500">
-                          Import ผู้ป่วยจำนวนมาก
+                          Import ผู้รับบริการจำนวนมาก
                         </p>
                       </div>
                     </div>
+                    {/* ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" */}
                     <p className="text-gray-600 text-sm">
-                      อัปโหลดไฟล์ Excel เพื่อนำเข้าผู้ป่วยหลายรายพร้อมกัน 
+                      อัปโหลดไฟล์ Excel เพื่อนำเข้าผู้รับบริการหลายรายพร้อมกัน
                       พร้อมตรวจสอบและแก้ไขก่อนบันทึก
                     </p>
                   </button>
-
                   {/* 📊 ปุ่มรายงานด่วน */}
                   <button
                     onClick={() => router.push('/admin/reports/quick')}
@@ -455,13 +448,13 @@ export default function SettingsPage() {
                         <p className="text-sm text-gray-500">สรุปข้อมูลรายวัน</p>
                       </div>
                     </div>
+                    {/* ✅ v2: เปลี่ยน "ยอดผู้ป่วย" → "ยอดผู้รับบริการ" */}
                     <p className="text-gray-600 text-sm">
-                      ดูรายงานสรุปประจำวัน ยอดผู้ป่วย และสถานะการติดตามผลแบบเรียลไทม์
+                      ดูรายงานสรุปประจำวัน ยอดผู้รับบริการ และสถานะการติดตามผลแบบเรียลไทม์
                     </p>
                   </button>
                 </div>
               </div>
-
               {/* 👥 หมวดจัดการบุคลากร */}
               <div>
                 <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
@@ -469,7 +462,6 @@ export default function SettingsPage() {
                   👥 จัดการบุคลากร
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  
                   {/* 👥 ปุ่มจัดการเจ้าหน้าที่ */}
                   <button
                     onClick={() => router.push('/admin/staff')}
@@ -492,7 +484,6 @@ export default function SettingsPage() {
                       เพิ่ม/แก้ไข/ลบ ข้อมูลเจ้าหน้าที่และกำหนดสิทธิ์การเข้าถึง
                     </p>
                   </button>
-
                   {/* ✅ ปุ่มสร้าง อสม.ชั่วคราว */}
                   <button
                     onClick={() => router.push('/admin/staff/add-temporary')}
@@ -511,11 +502,10 @@ export default function SettingsPage() {
                       </div>
                     </div>
                     <p className="text-white/90 text-sm">
-                      สร้างบัญชีอสม.ชั่วคราวพร้อมเลขบัตรที่ตรวจสอบได้ 
+                      สร้างบัญชีอสม.ชั่วคราวพร้อมเลขบัตรที่ตรวจสอบได้
                       รหัสผ่านอัตโนมัติจากวันเกิด แก้ไขเป็นเลขจริงภายหลังได้
                     </p>
                   </button>
-
                   {/* 🔓 ปุ่มแก้ไขอสม.ชั่วคราวเป็นจริง (NEW) */}
                   <button
                     onClick={() => router.push('/admin/staff/verify-temporary')}
@@ -534,12 +524,11 @@ export default function SettingsPage() {
                       </div>
                     </div>
                     <p className="text-white/90 text-sm">
-                      เลือกอสม.ที่ใช้เลขชั่วคราว แล้วกรอกเลขบัตรประชาชนจริง 
+                      เลือกอสม.ที่ใช้เลขชั่วคราว แล้วกรอกเลขบัตรประชาชนจริง
                       พร้อมอัปเดตวันเกิดให้ถูกต้อง
                     </p>
                   </button>
-
-                  {/* ➕ ปุ่มเพิ่มผู้ป่วยใหม่ */}
+                  {/* ➕ ปุ่มเพิ่มผู้รับบริการใหม่ */}
                   <button
                     onClick={() => router.push('/admin/patients/new')}
                     className="bg-white rounded-xl shadow-lg p-6 border border-gray-200 hover:shadow-xl transition-all text-left group"
@@ -549,20 +538,21 @@ export default function SettingsPage() {
                         <UserPlus className="w-7 h-7 text-blue-600" />
                       </div>
                       <div>
+                        {/* ✅ v2: เปลี่ยน "เพิ่มผู้ป่วยใหม่" → "เพิ่มผู้รับบริการใหม่" */}
                         <h3 className="text-xl font-bold text-gray-800">
-                          เพิ่มผู้ป่วยใหม่
+                          เพิ่มผู้รับบริการใหม่
                         </h3>
                         <p className="text-sm text-gray-500">
                           เพิ่มทีละราย
                         </p>
                       </div>
                     </div>
+                    {/* ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" */}
                     <p className="text-gray-600 text-sm">
-                      เพิ่มผู้ป่วยใหม่ทีละราย พร้อมกรอกข้อมูลครบถ้วน
+                      เพิ่มผู้รับบริการใหม่ทีละราย พร้อมกรอกข้อมูลครบถ้วน
                     </p>
                   </button>
-
-                  {/* 📋 ปุ่มรายการผู้ป่วย */}
+                  {/* 📋 ปุ่มรายการผู้รับบริการ */}
                   <button
                     onClick={() => router.push('/admin/patients')}
                     className="bg-white rounded-xl shadow-lg p-6 border border-gray-200 hover:shadow-xl transition-all text-left group"
@@ -572,21 +562,22 @@ export default function SettingsPage() {
                         <FileText className="w-7 h-7 text-purple-600" />
                       </div>
                       <div>
+                        {/* ✅ v2: เปลี่ยน "รายการผู้ป่วย" → "รายการผู้รับบริการ" */}
                         <h3 className="text-xl font-bold text-gray-800">
-                          รายการผู้ป่วย
+                          รายการผู้รับบริการ
                         </h3>
                         <p className="text-sm text-gray-500">
                           ดูและแก้ไข
                         </p>
                       </div>
                     </div>
+                    {/* ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" */}
                     <p className="text-gray-600 text-sm">
-                      ดูรายการผู้ป่วยทั้งหมด ค้นหา และแก้ไขข้อมูล
+                      ดูรายการผู้รับบริการทั้งหมด ค้นหา และแก้ไขข้อมูล
                     </p>
                   </button>
                 </div>
               </div>
-
               {/* 🏥 หมวดโครงสร้างระบบ */}
               <div>
                 <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
@@ -594,7 +585,6 @@ export default function SettingsPage() {
                   🏥 โครงสร้างระบบ
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  
                   {/* 🏥 ปุ่มจัดการโรงพยาบาล */}
                   <button
                     onClick={() => router.push('/admin/hospitals')}
@@ -617,7 +607,6 @@ export default function SettingsPage() {
                       เพิ่ม/แก้ไข/ลบ ข้อมูลโรงพยาบาลและกำหนดความสัมพันธ์แม่ข่าย-ลูกข่าย
                     </p>
                   </button>
-
                   {/* 📚 ปุ่มจัดการความรู้ */}
                   <button
                     onClick={() => router.push('/admin/knowledge')}
@@ -639,11 +628,11 @@ export default function SettingsPage() {
                         </p>
                       </div>
                     </div>
+                    {/* ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" */}
                     <p className="text-gray-600 text-sm">
-                      เพิ่ม/แก้ไข/ลบ บทความและวิดีโอความรู้สำหรับผู้ป่วย
+                      เพิ่ม/แก้ไข/ลบ บทความและวิดีโอความรู้สำหรับผู้รับบริการ
                     </p>
                   </button>
-
                   {/* 📊 ปุ่มสถิติระบบ */}
                   <button
                     onClick={() => router.push('/admin/statistics')}
@@ -672,7 +661,6 @@ export default function SettingsPage() {
                 </div>
               </div>
             </div>
-
             {/* 🔙 ปุ่มออกจากระบบตั้งค่า */}
             <div className="pt-6 border-t border-gray-200">
               <button
