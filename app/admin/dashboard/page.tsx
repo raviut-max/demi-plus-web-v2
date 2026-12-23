@@ -1,8 +1,7 @@
 // app/admin/dashboard/page.tsx
-// ✅ v4 — 16 ธ.ค. 2569: ลบการ์ด "รายงาน" ออก + เปลี่ยน "ผู้ป่วย"→"ผู้รับบริการ" ให้สอดคล้อง + สะอาด build ผ่าน
-// ✅ การ์ดที่คงอยู่ (8 ใบ): ทะเบียนผู้รับบริการ / ภาพรวมการดูแลผู้รับบริการ (Care pathway) /
-//    บันทึกประวัติ/เวชระเบียนผู้รับบริการ / แบบประเมิน / เป้าหมาย / นัดหมาย / จัดการเจ้าหน้าที่ / ตั้งค่า
-// ✅ href / icon / color / logic ทั้งหมดคงเดิม — แก้เฉพาะข้อความ + ลบ 1 เมนู
+// ✅ v5 — 20 ธ.ค. 2569: แก้ artifact ทั้งหมด + ลบ "รายงาน" + เปลี่ยนคำศัพท์
+// ✅ การ์ด 8 ใบ: ทะเบียนผู้รับบริการ / ภาพรวมการดูแล / บันทึกประวัติเวชระเบียน /
+//    แบบประเมิน / เป้าหมาย / นัดหมาย / จัดการเจ้าหน้าที่ / ตั้งค่า
 'use client';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -101,7 +100,7 @@ export default function AdminDashboard() {
     router.push('/admin/login');
   };
 
-  // ✅ เมนูจัดการระบบ — ลบ "รายงาน" ออก + เปลี่ยนคำให้สอดคล้อง
+  // ✅ เมนู 8 ใบ (ลบ "รายงาน" ออกแล้ว)
   const menuItems: MenuItem[] = [
     {
       title: 'ทะเบียนผู้รับบริการ',
@@ -121,7 +120,7 @@ export default function AdminDashboard() {
     },
     {
       title: 'บันทึกประวัติ/เวชระเบียนผู้รับบริการ',
-      description: 'ดึงระเบียนคนไข้แบบ PDF ทั้งโรงพยาบาลหรือเฉพาะราย',
+      description: 'ดึงระเบียนผู้รับบริการแบบ PDF ทั้งโรงพยาบาลหรือเฉพาะราย',
       icon: <FileSpreadsheet className="w-6 h-6" />,
       color: 'from-indigo-500 to-purple-500',
       href: '/admin/reports/patient-record',
@@ -160,7 +159,6 @@ export default function AdminDashboard() {
       href: '/admin/staff',
       allowedRoles: ['admin'],
     },
-    // ✅ ลบ "รายงาน" ออกแล้ว
     {
       title: 'ตั้งค่า',
       description: 'ตั้งค่าระบบและจัดการข้อมูลพื้นฐาน',
@@ -203,8 +201,8 @@ export default function AdminDashboard() {
                     <p className="font-semibold text-gray-800">{user?.full_name_th || 'ผู้ดูแลระบบ'}</p>
                     <p className="text-xs text-gray-500">
                       {user?.role === 'admin' ? '👑 ผู้ดูแลระบบ' :
-                        user?.role === 'doctor' ? '👨‍⚕️ แพทย์' :
-                          user?.role === 'osm' ? '🏘️ อสม.' : '👩‍💼 เจ้าหน้าที่'}
+                       user?.role === 'doctor' ? '👨‍⚕️ แพทย์' :
+                       user?.role === 'osm' ? '🏘️ อสม.' : '👩‍💼 เจ้าหน้าที่'}
                     </p>
                   </div>
                 </div>
