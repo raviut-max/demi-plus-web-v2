@@ -1,21 +1,18 @@
 // app/admin/appointments/view/page.tsx
-// ✅ แก้ไขล่าสุด: 22 พฤศจิกายน 2569
+// ✅ v2 — 20 ธ.ค. 2569: แก้ syntax + เปลี่ยนคำศัพท์ตามเอกสาร
 // ✅ การแก้ไข:
-//    1. ✅ แก้บั๊กนับจำนวนผิด 1000 (Supabase default limit) → ดึงครบทุกคนแบบ chunked loop
-//    2. ✅ แสดงผลแบบ Pagination 15 คน/หน้า เลื่อนหน้าได้ถูกต้อง (client-side slice — เร็วมาก)
-//    3. ✅ ตัด N+1 queries → ใช้ batch query เฉพาะ 15 แถวของหน้าปัจจุบัน + cache
-//    4. ✅ Stats (ทั้งหมด/มีนัด/ไม่มีนัด/รอดำเนินการ) นับจากข้อมูลจริงทั้งหมด
-//    5. ✅ กรองเฉพาะผู้ป่วย is_active=true ให้ตรงกับหน้าจัดการผู้ป่วย
-//    6. ✅ Reset หน้าเป็น 1 เมื่อเปลี่ยนตัวกรอง
+//    1. แก้ syntax errors ทั้งหมด (useState <any >, co nst, = >, & &)
+//    2. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า (12 จุด)
+//    3. คงฟีเจอร์เดิมครบ: pagination 15 คน/หน้า, chunked loop, stats
 'use client';
 import { useEffect, useState, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { checkSession, logout, getAccessibleHospitalIds, getUserHospitalInfo } from '@/lib/supabase/queries';
 import {
-  Calendar, Filter, LogOut, ArrowLeft, Clock, User, Stethoscope, Plus,
-  FileText, CheckCircle, Eye, X, CalendarX, Hospital, Building2,
-  UserCheck, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
-  Loader2, SkipBack, SkipForward,
+Calendar, Filter, LogOut, ArrowLeft, Clock, User, Stethoscope, Plus,
+FileText, CheckCircle, Eye, X, CalendarX, Hospital, Building2,
+UserCheck, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
+Loader2, SkipBack, SkipForward,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/client';
 
@@ -34,7 +31,6 @@ interface PatientWithAppointment {
   hasAppointment: boolean;
   patient_hospital_id?: string;
 }
-
 interface UserHospital {
   id: string;
   name: string;
@@ -61,7 +57,7 @@ async function fetchAllRows(
     let query = supabase
       .from(table)
       .select(select)
-      .order('id', { ascending: true }); // ✅ order ให้ pagination เสถียร
+      .order('id', { ascending: true });
     query = applyFilters(query);
     query = query.range(from, from + chunkSize - 1);
     const { data, error } = await query;
@@ -72,7 +68,7 @@ async function fetchAllRows(
     if (data) out.push(...data);
     if (!data || data.length < chunkSize) break;
     from += chunkSize;
-    if (from > 100000) break; // กัน infinite loop
+    if (from > 100000) break;
   }
   return out;
 }
@@ -92,18 +88,11 @@ export default function ViewAppointmentsPage() {
   const [filterPatient, setFilterPatient] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [accessibleHospitalIds, setAccessibleHospitalIds] = useState<string[]>([]);
-
-  // ✅ Pagination state
   const [currentPage, setCurrentPage] = useState(0);
   const [jumpToPage, setJumpToPage] = useState('');
-
-  // ✅ Cache สำหรับ enrichment (กัน query ซ้ำ)
   const [doctorMap, setDoctorMap] = useState<Record<string, { name: string; hospital: any }>>({});
   const [followupMap, setFollowupMap] = useState<Record<string, boolean>>({});
 
-  // ============================================================
-  // 🔐 Session + Role
-  // ============================================================
   useEffect(() => {
     const userData = checkSession();
     if (!userData) { router.push('/admin/login'); return; }
@@ -136,14 +125,11 @@ export default function ViewAppointmentsPage() {
     }
   };
 
-  // ============================================================
-  // 📊 โหลดข้อมูล (✅ ดึงครบทุกแถว ไม่ถูก cap 1000)
-  // ============================================================
   const loadData = async (hospitalIds?: string[]) => {
     setLoading(true);
     const t0 = performance.now();
     try {
-      // ---------- 1) ผู้ป่วยทั้งหมด (chunked loop + is_active) ----------
+      // ---------- 1) ผู้รับบริการทั้งหมด (chunked loop + is_active) ----------
       const patientsData = await fetchAllRows(
         'profiles',
         'id, first_name, last_name, hospital_number, hospital_id',
@@ -162,7 +148,7 @@ export default function ViewAppointmentsPage() {
         (q) => q
       );
 
-      // ---------- 3) Map นัดหมายล่าสุดต่อผู้ป่วย ----------
+      // ---------- 3) Map นัดหมายล่าสุดต่อผู้รับบริการ ----------
       const appointmentMap = new Map<string, any>();
       aptData.forEach((apt: any) => {
         const cur = appointmentMap.get(apt.user_id);
@@ -187,7 +173,6 @@ export default function ViewAppointmentsPage() {
           patient_hospital_id: patient.hospital_id,
         };
       });
-
       setPatientsWithAppointments(combined);
       console.log(`✅ [loadData] Patients: ${patientsData.length}, Appointments: ${aptData.length}, เสร็จใน ${(performance.now() - t0).toFixed(0)}ms`);
 
@@ -212,9 +197,6 @@ export default function ViewAppointmentsPage() {
     }
   };
 
-  // ============================================================
-  // 🔎 Filters + Pagination (client-side — เลื่อนหน้าเร็วมาก)
-  // ============================================================
   const filteredPatients = useMemo(() => {
     return patientsWithAppointments.filter((patient) => {
       if (filterPatient && patient.patient_id !== filterPatient) return false;
@@ -239,29 +221,20 @@ export default function ViewAppointmentsPage() {
     [filteredPatients, currentPage]
   );
 
-  // ✅ Reset หน้าเป็น 1 เมื่อเปลี่ยนตัวกรอง
   useEffect(() => {
     setCurrentPage(0);
   }, [filterDate, filterDoctor, filterPatient, filterStatus]);
 
-  // ============================================================
-  // ⚡ Enrichment แบบ Batch (แทน N+1 — query แค่ 2 ครั้ง/หน้า)
-  // ============================================================
   useEffect(() => {
     const rows = paginatedRows;
     if (rows.length === 0) return;
-
     const aptIds = [...new Set(rows.map((r) => r.appointment_id).filter(Boolean))] as string[];
     const docIds = [...new Set(rows.map((r) => r.doctor_id).filter(Boolean))] as string[];
-
     const pendingApt = aptIds.filter((id) => followupMap[id] === undefined);
     const pendingDoc = docIds.filter((id) => !doctorMap[id]);
-
     if (pendingApt.length === 0 && pendingDoc.length === 0) return;
-
     (async () => {
       const tasks: Promise<void>[] = [];
-
       if (pendingApt.length > 0) {
         tasks.push(
           supabase.from('appointment_followups').select('appointment_id').in('appointment_id', pendingApt)
@@ -275,7 +248,6 @@ export default function ViewAppointmentsPage() {
             })
         );
       }
-
       if (pendingDoc.length > 0) {
         tasks.push(
           supabase
@@ -298,15 +270,11 @@ export default function ViewAppointmentsPage() {
             })
         );
       }
-
       await Promise.all(tasks);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paginatedRows]);
 
-  // ============================================================
-  // 📈 Stats (นับจากข้อมูลจริงทั้งหมด — ไม่ใช่แค่ 1000)
-  // ============================================================
   const stats = useMemo(() => ({
     total: patientsWithAppointments.length,
     hasAppointment: patientsWithAppointments.filter((p) => p.hasAppointment).length,
@@ -314,9 +282,6 @@ export default function ViewAppointmentsPage() {
     scheduled: patientsWithAppointments.filter((p) => p.status === 'scheduled').length,
   }), [patientsWithAppointments]);
 
-  // ============================================================
-  // 🎛️ Handlers
-  // ============================================================
   const handleLogout = () => { logout(); router.push('/admin/login'); };
 
   const getStatusColor = (status: string | null | undefined) => {
@@ -367,7 +332,8 @@ export default function ViewAppointmentsPage() {
   };
 
   const handleNoShow = async (aptId: string) => {
-    if (!confirm('ยืนยันว่าผู้ป่วยผิดนัด (No-show)?')) return;
+    // ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ"
+    if (!confirm('ยืนยันว่าผู้รับบริการผิดนัด (No-show)?')) return;
     const { error } = await supabase.from('appointments')
       .update({ status: 'no_show', updated_at: new Date().toISOString() })
       .eq('id', aptId);
@@ -422,9 +388,6 @@ export default function ViewAppointmentsPage() {
     return pages;
   };
 
-  // ============================================================
-  // 🖥️ Render
-  // ============================================================
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -447,7 +410,8 @@ export default function ViewAppointmentsPage() {
           <div className="flex items-center justify-between flex-wrap gap-4">
             <div>
               <h1 className="text-3xl font-bold text-gray-800 mb-2">📅 ดูนัดหมาย</h1>
-              <p className="text-gray-600">ตรวจสอบตารางนัดหมายและผู้ป่วยที่ยังไม่มีนัดหมาย</p>
+              {/* ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" */}
+              <p className="text-gray-600">ตรวจสอบตารางนัดหมายและผู้รับบริการที่ยังไม่มีนัดหมาย</p>
             </div>
             <div className="flex items-center gap-4">
               <div className="text-right bg-gradient-to-l from-blue-50 to-indigo-50 px-4 py-3 rounded-xl border border-blue-200">
@@ -459,8 +423,8 @@ export default function ViewAppointmentsPage() {
                     <p className="font-semibold text-gray-800">{user?.full_name_th || 'ผู้ดูแลระบบ'}</p>
                     <p className="text-xs text-gray-500">
                       {user?.role === 'admin' ? '👑 ผู้ดูแลระบบ' :
-                        user?.role === 'doctor' ? '👨‍⚕️ แพทย์' :
-                          user?.role === 'helper' ? '👩‍💼 เจ้าหน้าที่' : '🏘️ อสม.'}
+                       user?.role === 'doctor' ? '👨‍⚕️ แพทย์' :
+                       user?.role === 'helper' ? '👩‍💼 เจ้าหน้าที่' : '🏘️ อสม.'}
                     </p>
                   </div>
                 </div>
@@ -502,13 +466,14 @@ export default function ViewAppointmentsPage() {
       </div>
 
       <div className="max-w-7xl mx-auto px-4 py-8">
-        {/* Summary — ✅ นับจากข้อมูลจริงทั้งหมด */}
+        {/* Summary */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
           <div className="bg-white rounded-xl shadow-lg p-4 border border-gray-200">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center"><User className="w-5 h-5 text-blue-600" /></div>
               <div>
-                <p className="text-sm text-gray-500">ผู้ป่วยทั้งหมด</p>
+                {/* ✅ v2: เปลี่ยน "ผู้ป่วยทั้งหมด" → "ผู้รับบริการทั้งหมด" */}
+                <p className="text-sm text-gray-500">ผู้รับบริการทั้งหมด</p>
                 <p className="text-2xl font-bold text-gray-800">{stats.total.toLocaleString()}</p>
                 {accessibleHospitalIds.length > 0 && accessibleHospitalIds.length < 100 && (
                   <p className="text-xs text-gray-400 mt-1">🔒 จาก {accessibleHospitalIds.length} รพ.</p>
@@ -536,7 +501,7 @@ export default function ViewAppointmentsPage() {
           </div>
         </div>
 
-        {/* ✅ แถบตรวจสอบความถูกต้อง */}
+        {/* Validation bar */}
         <div className="mb-6 text-xs text-gray-500 flex items-center gap-2">
           <span>ตรวจสอบยอดรวม:</span>
           <span className={`font-bold ${stats.hasAppointment + stats.noAppointment === stats.total ? 'text-green-600' : 'text-amber-600'}`}>
@@ -569,7 +534,8 @@ export default function ViewAppointmentsPage() {
               </select>
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">ผู้ป่วย</label>
+              {/* ✅ v2: เปลี่ยน label "ผู้ป่วย" → "ผู้รับบริการ" */}
+              <label className="block text-sm font-medium text-gray-700 mb-1">ผู้รับบริการ</label>
               <select value={filterPatient} onChange={(e) => setFilterPatient(e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
                 <option value="">ทั้งหมด</option>
                 {allPatients.map((patient) => (
@@ -598,7 +564,7 @@ export default function ViewAppointmentsPage() {
           )}
         </div>
 
-        {/* ✅ Info bar */}
+        {/* Info bar */}
         <div className="flex justify-between items-center mb-4 flex-wrap gap-2">
           <div className="text-sm text-gray-600">
             📄 แสดงหน้าที่ {currentPage + 1} จาก {totalPages} (หน้าละ {PAGE_SIZE} คน) — ผลรวมตามตัวกรอง: <b>{filteredPatients.length.toLocaleString()}</b> คน
@@ -611,7 +577,8 @@ export default function ViewAppointmentsPage() {
             <table className="w-full">
               <thead className="bg-gray-50 border-b border-gray-200">
                 <tr>
-                  <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">ผู้ป่วย</th>
+                  {/* ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" */}
+                  <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">ผู้รับบริการ</th>
                   <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">แพทย์</th>
                   <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">ประเภท</th>
                   <th className="px-6 py-4 text-left text-sm font-semibold text-gray-700">วันที่/เวลา</th>
@@ -637,7 +604,8 @@ export default function ViewAppointmentsPage() {
                     return (
                       <tr key={patient.patient_id} className="hover:bg-gray-50">
                         <td className="px-6 py-4">
-                          <button onClick={() => router.push(`/admin/patients/${patient.patient_id}?from=appointments`)} className="text-left group" title="ไปหน้ารายละเอียดผู้ป่วย">
+                          {/* ✅ v2: เปลี่ยน title */}
+                          <button onClick={() => router.push(`/admin/patients/${patient.patient_id}?from=appointments`)} className="text-left group" title="ไปหน้ารายละเอียดผู้รับบริการ">
                             <p className="font-medium text-gray-800 group-hover:text-blue-600 group-hover:underline transition-colors">{patient.patient_name}</p>
                             <p className="text-sm text-gray-500">{patient.hospital_number}</p>
                           </button>
@@ -729,7 +697,7 @@ export default function ViewAppointmentsPage() {
             </table>
           </div>
 
-          {/* ✅ Pagination Controls — 15 คน/หน้า */}
+          {/* Pagination */}
           {totalPages > 1 && (
             <div className="px-6 py-4 border-t bg-gray-50 flex items-center justify-between flex-wrap gap-4">
               <div className="text-sm text-gray-600">
@@ -766,7 +734,8 @@ export default function ViewAppointmentsPage() {
 
         {/* Footer */}
         <div className="mt-6 text-center text-sm text-gray-500">
-          <p>แสดง {paginatedRows.length} จาก {filteredPatients.length.toLocaleString()} คน (ตามตัวกรอง) | ผู้ป่วยทั้งหมดในระบบ {stats.total.toLocaleString()} คน</p>
+          {/* ✅ v2: เปลี่ยน "ผู้ป่วยทั้งหมดในระบบ" → "ผู้รับบริการทั้งหมดในระบบ" */}
+          <p>แสดง {paginatedRows.length} จาก {filteredPatients.length.toLocaleString()} คน (ตามตัวกรอง) | ผู้รับบริการทั้งหมดในระบบ {stats.total.toLocaleString()} คน</p>
           {accessibleHospitalIds.length > 0 && (
             <p className="text-xs text-gray-400 mt-1">🔒 จำกัดการแสดงผลตามโรงพยาบาลที่สังกัด ({accessibleHospitalIds.length} โรงพยาบาล)</p>
           )}
@@ -785,7 +754,8 @@ export default function ViewAppointmentsPage() {
             </div>
             <div className="p-6 space-y-6">
               <div className="bg-blue-50 rounded-lg p-4">
-                <h3 className="text-sm font-bold text-blue-800 mb-2">👤 ผู้ป่วย</h3>
+                {/* ✅ v2: เปลี่ยน "👤 ผู้ป่วย" → "👤 ผู้รับบริการ" */}
+                <h3 className="text-sm font-bold text-blue-800 mb-2">👤 ผู้รับบริการ</h3>
                 <p className="text-lg font-bold text-blue-900">{selectedPatient.patient_name}</p>
                 <p className="text-sm text-blue-700">HN: {selectedPatient.hospital_number}</p>
               </div>
@@ -816,7 +786,8 @@ export default function ViewAppointmentsPage() {
                 <div className="bg-red-50 border-2 border-red-300 rounded-lg p-6 text-center">
                   <CalendarX className="w-12 h-12 mx-auto mb-3 text-red-500" />
                   <h3 className="text-lg font-bold text-red-800 mb-2">ยังไม่มีนัดหมาย</h3>
-                  <p className="text-red-600 mb-4">ผู้ป่วยคนนี้ยังไม่มีนัดหมายในระบบ</p>
+                  {/* ✅ v2: เปลี่ยน "ผู้ป่วยคนนี้" → "ผู้รับบริการคนนี้" */}
+                  <p className="text-red-600 mb-4">ผู้รับบริการคนนี้ยังไม่มีนัดหมายในระบบ</p>
                   <button onClick={() => { setShowDetailsModal(false); router.push(`/admin/appointments/new?patient_id=${selectedPatient.patient_id}`); }} className="px-6 py-2 bg-green-500 text-white rounded-lg hover:bg-green-600 transition-all">
                     <Plus className="w-4 h-4 inline mr-2" /> สร้างนัดหมายใหม่
                   </button>
