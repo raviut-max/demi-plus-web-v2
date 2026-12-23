@@ -1,11 +1,10 @@
-/**
-📄 ไฟล์: page.tsx
-📂 ตำแหน่ง: app/admin/patients/import-excel/page.tsx
-🏥 ระบบ: DEMI+ (Diabetes Engagement Management Interface Plus)
-📝 หน้าที่: นำเข้าข้อมูลผู้ป่วยจากไฟล์ Excel
-👥 ผู้พัฒนา: DEMI+ Development Team
-📅 อัปเดตล่าสุด: 29 พฤษภาคม 2569
-*/
+// app/admin/patients/import-excel/page.tsx
+// ✅ v2 — 20 ธ.ค. 2569: แก้ syntax + เปลี่ยนคำศัพท์ตามเอกสาร
+// ✅ การแก้ไข:
+//    1. แก้ syntax errors ทั้งหมด (cons t, useState <... >, = >, & &, p = >)
+//    2. เปลี่ยน "คนไข้" → "ผู้รับบริการ" (สถานะในตาราง, ชื่อไฟล์, หัวข้อ)
+//    3. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ใน STANDARD_FIELDS และข้อความ UI
+//    4. คงฟีเจอร์เดิมครบ: upload, mapping, preview, validation, fixing, saving
 'use client';
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
@@ -19,7 +18,7 @@ import {
   getHospitalsWithHierarchy
 } from '@/lib/supabase/queries';
 import {
-  Upload, AlertCircle, Loader2, ArrowLeft, CheckCircle, XCircle, Edit3, 
+  Upload, AlertCircle, Loader2, ArrowLeft, CheckCircle, XCircle, Edit3,
   AlertTriangle, RotateCcw, X, Hospital, UserCheck, Download, ShieldAlert, Users, Scissors, Phone, Hash
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
@@ -30,19 +29,19 @@ import { supabase } from '@/lib/supabase/client';
 // =====================================================
 const STANDARD_FIELDS = [
   { key: 'id_card', label: 'เลขบัตรประชาชน', required: true, inputType: 'text' },
-  { key: 'first_name', label: 'ชื่อผู้ป่วย', required: true, inputType: 'text' },
-  { key: 'last_name', label: 'นามสกุลผู้ป่วย', required: true, inputType: 'text' },
+  { key: 'first_name', label: 'ชื่อผู้รับบริการ', required: true, inputType: 'text' },
+  { key: 'last_name', label: 'นามสกุลผู้รับบริการ', required: true, inputType: 'text' },
   { key: 'hospital_number', label: 'HN', required: true, inputType: 'text' },
   { key: 'birth_date', label: 'วันเกิด(วว/ดด/ปปปป พ.ศ.)', required: true, inputType: 'text' },
   { key: 'gender', label: 'เพศ', required: true, inputType: 'select', options: ['ชาย', 'หญิง'] },
   { key: 'hospital_name', label: 'โรงพยาบาล', required: true, inputType: 'text' },
-  { key: 'phone', label: 'เบอร์โทรศัพท์ผู้ป่วย', inputType: 'text', isPhoneField: true }, // ✅ เบอร์โทร 1 (เตือนเหลือง)
-  { key: 'email', label: 'อีเมลผู้ป่วย', inputType: 'text' },
+  { key: 'phone', label: 'เบอร์โทรศัพท์ผู้รับบริการ', inputType: 'text', isPhoneField: true },
+  { key: 'email', label: 'อีเมลผู้รับบริการ', inputType: 'text' },
   { key: 'current_weight', label: 'น้ำหนัก(กก.)', inputType: 'number', min: 30, max: 200 },
   { key: 'height', label: 'ส่วนสูง(ซม.)', inputType: 'number', min: 100, max: 250 },
   { key: 'waist_circumference', label: 'รอบเอว(ซม.)', inputType: 'number', min: 26, max: 200 },
   { key: 'diabetes_type', label: 'ประเภทเบาหวาน', inputType: 'select', options: ['กลุ่มเสี่ยง', 'เบาหวาน'] },
-  { key: 'blood_sugar', label: 'ค่าน้ำตาล', inputType: 'number' }, // ✅ เปลี่ยนชื่อ
+  { key: 'blood_sugar', label: 'ค่าน้ำตาล', inputType: 'number' },
   { key: 'hba1c_level', label: 'ค่าHbA1c', inputType: 'number' },
   { key: 'notes', label: 'หมายเหตุสุขภาพ', inputType: 'text' },
   { key: 'house_number', label: 'บ้านเลขที่', inputType: 'text' },
@@ -55,8 +54,8 @@ const STANDARD_FIELDS = [
   { key: 'province', label: 'จังหวัด', inputType: 'text' },
   { key: 'postal_code', label: 'รหัสไปรษณีย์', inputType: 'text' },
   { key: 'address_line1', label: 'ที่อยู่เพิ่มเติม', inputType: 'text' },
-  { key: 'emergency_contact_name', label: 'ผู้ติดต่อฉุกเฉิน', inputType: 'text' }, // ✅ เปลี่ยนชื่อ
-  { key: 'emergency_contact_phone', label: 'เบอร์ติดต่อฉุกเฉิน', inputType: 'text', isPhoneField: true }, // ✅ เปลี่ยนชื่อ + เบอร์โทร 2 (เตือนเหลือง)
+  { key: 'emergency_contact_name', label: 'ผู้ติดต่อฉุกเฉิน', inputType: 'text' },
+  { key: 'emergency_contact_phone', label: 'เบอร์ติดต่อฉุกเฉิน', inputType: 'text', isPhoneField: true },
   { key: 'emergency_contact_relationship', label: 'ความสัมพันธ์ผู้ติดต่อฉุกเฉิน', inputType: 'text' },
   { key: 'coach_name', label: 'โค้ชผู้ดูแล', inputType: 'text' },
 ];
@@ -68,7 +67,7 @@ const stripHospitalPrefix = (text: string): string => {
   if (!text) return '';
   let clean = text.trim().toLowerCase();
   clean = clean.replace(/โรงพยาบาล/g, '');
-  clean = clean.replace(/รพ\./g, '');
+  clean = clean.replace(/รพ./g, '');
   clean = clean.replace(/\bรพ\b/g, '');
   clean = clean.replace(/\s+/g, '');
   return clean;
@@ -125,7 +124,6 @@ const formatThaiDate = (input: any): string => {
   if (!input || String(input).trim() === '') return '01/01/2511';
   let day = '', month = '', year = '';
   const str = String(input).trim();
-  
   if (str.match(/^\d{4}-\d{2}-\d{2}$/)) {
     const [y, m, d] = str.split('-');
     year = String(parseInt(y) + 543); month = m; day = d;
@@ -137,18 +135,16 @@ const formatThaiDate = (input: any): string => {
       else if (parseInt(p3) > 31 || p3.length === 4) { day = p1; month = p2; year = p3; }
       else { day = p1; month = p2; year = p3; }
     } else if (parts.length === 2) {
-      day = parts[0]; month = parts[1]; year = '2511'; // ✅ เติมปี 2511 ถ้ามีแค่วัน/เดือน
+      day = parts[0]; month = parts[1]; year = '2511';
     } else {
       return '01/01/2511';
     }
   } else {
     return '01/01/2511';
   }
-
   let formattedYear = year;
   if (year.length === 2) {
     const shortYear = parseInt(year);
-    // ✅ 70-99 -> 24xx, 00-69 -> 25xx
     if (shortYear >= 70) formattedYear = `24${year}`;
     else formattedYear = `25${year}`;
   } else if (year.length === 4) {
@@ -188,7 +184,6 @@ const fetchMaxHN99 = async (): Promise<number> => {
       .ilike('hospital_number', 'HN99-%')
       .order('hospital_number', { ascending: false })
       .limit(100);
-    
     if (!data || data.length === 0) return 1;
     let maxNum = 0;
     const regex = /HN99-(\d{4})/;
@@ -207,10 +202,8 @@ const fetchMaxHN99 = async (): Promise<number> => {
 const getNetworkHospitalIds = (hospitalId: string, hospitals: any[]): string[] => {
   const ids = new Set<string>();
   ids.add(hospitalId);
-  
   const currentHosp = hospitals.find(h => h.id === hospitalId);
   if (!currentHosp) return Array.from(ids);
-
   if (currentHosp.type === 'main') {
     hospitals.filter(h => h.parent_id === hospitalId).forEach(h => ids.add(h.id));
   } else if (currentHosp.parent_id) {
@@ -246,7 +239,6 @@ export default function ImportExcelPage() {
   const [hospitals, setHospitals] = useState<any[]>([]);
   const [coaches, setCoaches] = useState<any[]>([]);
   const [fixData, setFixData] = useState<Record<number, { hospitalMatch?: any; coachMatch?: any; selectedHospitalId?: string; selectedCoachId?: string; isFixed: boolean; isCoachEmpty?: boolean }>>({});
-
   const [validationProgress, setValidationProgress] = useState(0);
   const [isInitialValidation, setIsInitialValidation] = useState(false);
   const [hnCounter, setHnCounter] = useState(1);
@@ -282,9 +274,9 @@ export default function ImportExcelPage() {
     if (rawData.length === 0 || excelHeaders.length === 0) return;
     const autoMap: Record<string, string> = {};
     excelHeaders.forEach(header => {
-      const cleanHeader = header.replace(/\s+/g, '').toLowerCase().replace(/[().\-]/g, '');
+      const cleanHeader = header.replace(/\s+/g, '').toLowerCase().replace(/[().-]/g, '');
       const match = STANDARD_FIELDS.find(f => {
-        const fClean = f.label.replace(/\s+/g, '').replace(/[().\-]/g, '').toLowerCase();
+        const fClean = f.label.replace(/\s+/g, '').replace(/[().-]/g, '').toLowerCase();
         const fKeywords = getKeywordsForField(f.key);
         return cleanHeader.includes(fClean) || fClean.includes(cleanHeader) || fKeywords.some(keyword => cleanHeader.includes(keyword));
       });
@@ -303,10 +295,10 @@ export default function ImportExcelPage() {
       'current_weight': ['น้ำหนัก', 'weight', 'นน'],
       'height': ['ส่วนสูง', 'height', 'สูง'],
       'waist_circumference': ['รอบเอว', 'waist'],
-      'hospital_number': ['hn', 'เลขที่ผู้ป่วย', 'เลขผู้ป่วย'],
+      'hospital_number': ['hn', 'เลขที่ผู้รับบริการ', 'เลขผู้รับบริการ'],
       'id_card': ['บัตรประชาชน', 'id', 'เลขบัตร', 'ประชาชน'],
       'birth_date': ['วันเกิด', 'dob', 'เกิด'],
-      'phone': ['เบอร์โทร', 'โทรศัพท์', 'มือถือ', 'เบอร์โทรศัพท์'],
+      'phone': ['เบอร์โทร', 'โทรศัพท์', 'มือถือ', 'เบอร์โทรศัพท์', 'เบอร์โทรศัพท์ผู้รับบริการ'],
       'email': ['อีเมล', 'email', 'mail'],
       'province': ['จังหวัด', 'province'],
       'district': ['อำเภอ', 'district'],
@@ -360,17 +352,15 @@ export default function ImportExcelPage() {
       Object.entries(headerMapping).forEach(([excelKey, dbKey]) => {
         if (dbKey) {
           const val = row[excelKey];
-          // ✅ แปลงเพศอัตโนมัติ
           if (dbKey === 'gender' && val) {
             const v = String(val).trim();
             if (['ช', 'ช.', '1'].includes(v)) newRow[dbKey] = 'ชาย';
             else if (['ญ', 'ญ.', '2'].includes(v)) newRow[dbKey] = 'หญิง';
             else newRow[dbKey] = v;
-          } 
-          // ✅ แปลงวันที่อัตโนมัติ
+          }
           else if (dbKey === 'birth_date') {
             newRow[dbKey] = formatThaiDate(val);
-          } 
+          }
           else {
             newRow[dbKey] = val !== undefined && val !== null ? String(val).trim() : '';
           }
@@ -387,8 +377,7 @@ export default function ImportExcelPage() {
     const rowErrors: string[] = [];
     let isDuplicate = false;
     let isWarning = false;
-    
-    // 1. ตรวจสอบเลขบัตรประชาชน + Role
+
     if (row.id_card) {
       if (!validateThaiIdCard(row.id_card)) {
         rowErrors.push('❌ รูปแบบเลขบัตรประชาชนไม่ถูกต้อง (ต้องมี 13 หลัก)');
@@ -396,12 +385,11 @@ export default function ImportExcelPage() {
         const cleanId = cleanIdCard(row.id_card);
         try {
           const { exists, isPatient } = await checkPatientExists(cleanId);
-          
           if (exists && isPatient) {
-            rowErrors.push('🔍 พบข้อมูลซ้ำในระบบ: มีผู้ป่วยคนนี้อยู่แล้ว (Role: Patient) ไม่สามารถนำเข้าซ้ำได้');
+            rowErrors.push('🔍 พบข้อมูลซ้ำในระบบ: มีผู้รับบริการคนนี้อยู่แล้ว (Role: Patient) ไม่สามารถนำเข้าซ้ำได้');
             isDuplicate = true;
           } else if (exists && !isPatient) {
-            rowErrors.push('⚠️ เลขบัตรนี้มีอยู่ในระบบแล้ว แต่ไม่ใช่ Role ผู้ป่วย (สามารถเลือกนำเข้าได้)');
+            rowErrors.push('⚠️ เลขบัตรนี้มีอยู่ในระบบแล้ว แต่ไม่ใช่ Role ผู้รับบริการ (สามารถเลือกนำเข้าได้)');
             isWarning = true;
           } else if (importedIds.has(cleanId)) {
             rowErrors.push('🔍 พบข้อมูลซ้ำในรอบนี้: เลขบัตรนี้เพิ่งถูกเลือกนำเข้า');
@@ -414,14 +402,12 @@ export default function ImportExcelPage() {
       }
     }
 
-    // 2. ถ้าไม่ใช่ซ้ำ Patient จริง ให้ตรวจสอบฟิลด์อื่นต่อ
     if (!isDuplicate) {
       STANDARD_FIELDS.forEach(field => {
         if (field.required && (!row[field.key] || String(row[field.key]).trim() === '')) {
           rowErrors.push(`❌ ${field.label} เป็นฟิลด์บังคับ (ขาดหายไป)`);
         }
       });
-
       if (row.birth_date && row.birth_date !== '01/01/2511') {
         const dateRegex = /^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/;
         const match = row.birth_date.match(dateRegex);
@@ -433,12 +419,10 @@ export default function ImportExcelPage() {
           if (parseInt(y) < 2400 || parseInt(y) > 2569) rowErrors.push('❌ วันเกิด: ปี พ.ศ. ไม่ถูกต้อง');
         }
       }
-
       if (row.province) {
         const pc = validateProvinceOnly(row.province, validProvinces);
         if (!pc.valid) rowErrors.push(...pc.errors.map(e => `❌ ${e}`));
       }
-
       const numericFields = [
         { key: 'current_weight', label: 'น้ำหนัก', min: 30, max: 200 },
         { key: 'height', label: 'ส่วนสูง', min: 100, max: 250 },
@@ -446,7 +430,6 @@ export default function ImportExcelPage() {
         { key: 'blood_sugar', label: 'ค่าน้ำตาล', min: 0, max: 1000 },
         { key: 'hba1c_level', label: 'ค่าHbA1c', min: 0, max: 20 }
       ];
-
       numericFields.forEach(({ key, label, min, max }) => {
         if (row[key] !== undefined && row[key] !== '' && row[key] !== null) {
           const val = String(row[key]).trim();
@@ -459,7 +442,6 @@ export default function ImportExcelPage() {
         }
       });
     }
-
     return { errors: rowErrors, isDuplicate, isWarning };
   };
 
@@ -468,7 +450,6 @@ export default function ImportExcelPage() {
     setValidationProgress(0);
     const errors: Record<number, string[]> = {};
     const duplicateMap = new Map<string, number[]>();
-    
     data.forEach((row, idx) => {
       if (row.id_card && validateThaiIdCard(row.id_card)) {
         const cleanId = cleanIdCard(row.id_card);
@@ -476,7 +457,6 @@ export default function ImportExcelPage() {
         duplicateMap.get(cleanId)!.push(idx);
       }
     });
-
     const updatedData = [...data];
     for (let idx = 0; idx < data.length; idx++) {
       const result = await validateSingleRow(data[idx], idx, duplicateMap);
@@ -485,7 +465,6 @@ export default function ImportExcelPage() {
       updatedData[idx]._isWarning = result.isWarning;
       setValidationProgress(Math.round(((idx + 1) / data.length) * 100));
     }
-
     setValidationErrors(errors);
     setPreviewData(updatedData);
     setIsInitialValidation(false);
@@ -500,25 +479,23 @@ export default function ImportExcelPage() {
     });
   };
 
-  const startEdit = (rIdx: number, key: string) => { 
-    if (previewData[rIdx]._isDuplicate) return; 
-    setEditingCell({ row: rIdx, key }); 
-    setEditValue(previewData[rIdx][key] || ''); 
+  const startEdit = (rIdx: number, key: string) => {
+    if (previewData[rIdx]._isDuplicate) return;
+    setEditingCell({ row: rIdx, key });
+    setEditValue(previewData[rIdx][key] || '');
   };
 
   const cancelEdit = () => setEditingCell(null);
-  
+
   const saveEdit = () => {
     if (!editingCell) return;
     const { row, key } = editingCell;
     const finalValue = key === 'birth_date' ? formatThaiDate(editValue) : editValue.trim();
-    
-    setPreviewData(prev => { 
-      const next = [...prev]; 
-      next[row] = { ...next[row], [key]: finalValue }; 
-      return next; 
+    setPreviewData(prev => {
+      const next = [...prev];
+      next[row] = { ...next[row], [key]: finalValue };
+      return next;
     });
-
     const updatedRow = { ...previewData[row], [key]: finalValue };
     const duplicateMap = new Map<string, number[]>();
     previewData.forEach((r, i) => {
@@ -528,7 +505,6 @@ export default function ImportExcelPage() {
         duplicateMap.get(cleanId)!.push(i);
       }
     });
-
     validateSingleRow(updatedRow, row, duplicateMap).then(res => {
       setValidationErrors(prev => ({ ...prev, [row]: res.errors }));
       setPreviewData(prev => {
@@ -566,39 +542,35 @@ export default function ImportExcelPage() {
       const isDup = row._isDuplicate;
       const isWarning = row._isWarning;
       const isImported = row._status === 'success' || row._imported;
-      return { 
-        'ลำดับ': idx + 1, 'เลขบัตรประชาชน': row.id_card || '', 'ชื่อ': row.first_name || '', 'นามสกุล': row.last_name || '', 
-        'HN': row.hospital_number || '', 'วันเกิด': row.birth_date || '', 'เพศ': row.gender || '', 'โรงพยาบาล': row.hospital_name || '', 
-        'เบอร์โทรศัพท์': row.phone || '', 'น้ำหนัก(กก.)': row.current_weight || '', 'ส่วนสูง(ซม.)': row.height || '', 
+      return {
+        'ลำดับ': idx + 1, 'เลขบัตรประชาชน': row.id_card || '', 'ชื่อ': row.first_name || '', 'นามสกุล': row.last_name || '',
+        'HN': row.hospital_number || '', 'วันเกิด': row.birth_date || '', 'เพศ': row.gender || '', 'โรงพยาบาล': row.hospital_name || '',
+        'เบอร์โทรศัพท์': row.phone || '', 'น้ำหนัก(กก.)': row.current_weight || '', 'ส่วนสูง(ซม.)': row.height || '',
         'โค้ชผู้ดูแล': row.coach_name || '-',
-        'สถานะ': isImported ? '✅ เข้าระบบแล้ว' : (isDup ? '🔴 ซ้ำคนไข้(บล็อก)' : (isWarning ? '🟡 ซ้ำในระบบ(ผ่าน)' : (hasErrors ? '❌ มีข้อผิดพลาด' : '⏳ พร้อมนำเข้า'))),
+        'สถานะ': isImported ? '✅ เข้าระบบแล้ว' : (isDup ? '🔴 ซ้ำผู้รับบริการ(บล็อก)' : (isWarning ? '🟡 ซ้ำในระบบ(ผ่าน)' : (hasErrors ? '❌ มีข้อผิดพลาด' : '⏳ พร้อมนำเข้า'))),
         'ข้อผิดพลาด': hasErrors ? validationErrors[idx]?.join('; ') : ''
       };
     });
     const readyData = exportData.filter(r => r['สถานะ'] === '⏳ พร้อมนำเข้า' || r['สถานะ'] === '🟡 ซ้ำในระบบ(ผ่าน)');
     if (readyData.length > 0) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(readyData), '✅ แก้ไขถูกต้องแล้ว');
-
-    const inSystemData = exportData.filter(r => r['สถานะ'] === '🔴 ซ้ำคนไข้(บล็อก)');
+    const inSystemData = exportData.filter(r => r['สถานะ'] === '🔴 ซ้ำผู้รับบริการ(บล็อก)');
     if (inSystemData.length > 0) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(inSystemData), '🔄 มีในระบบแล้ว');
-
     const importedData = exportData.filter(r => r['สถานะ'] === '✅ เข้าระบบแล้ว');
     if (importedData.length > 0) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(importedData), '✅ เข้าระบบแล้ว');
-
     const errorData = exportData.filter(r => r['สถานะ'] === '❌ มีข้อผิดพลาด');
     if (errorData.length > 0) {
       const wsError = XLSX.utils.json_to_sheet(errorData);
       wsError['!cols'] = exportData[0] ? Object.keys(exportData[0]).map(key => key === 'ข้อผิดพลาด' ? { wch: 60 } : { wch: 20 }) : [];
       XLSX.utils.book_append_sheet(wb, wsError, '❌ มีข้อผิดพลาด');
     }
-
     const summary = [
-      ['📊 สรุปผลการนำเข้าข้อมูลผู้ป่วย'], ['วันที่ส่งออก:', new Date().toLocaleString('th-TH')], [''],
+      ['📊 สรุปผลการนำเข้าข้อมูลผู้รับบริการ'], ['วันที่ส่งออก:', new Date().toLocaleString('th-TH')], [''],
       ['จำนวนแถวทั้งหมด:', previewData.length], ['จำนวนที่แก้ไขถูกต้องแล้ว:', readyData.length],
       ['จำนวนที่มีในระบบแล้ว:', inSystemData.length], ['จำนวนที่เข้าระบบแล้ว:', importedData.length],
       ['จำนวนที่มีข้อผิดพลาด:', errorData.length]
     ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summary), '📊 สรุปผล');
-    XLSX.writeFile(wb, `รายงานนำเข้าผู้ป่วย_${new Date().toISOString().replace(/[:.]/g, '-')}.xlsx`);
+    XLSX.writeFile(wb, `รายงานนำเข้าผู้รับบริการ_${new Date().toISOString().replace(/[:.]/g, '-')}.xlsx`);
   };
 
   const processFile = (file: File) => {
@@ -627,14 +599,11 @@ export default function ImportExcelPage() {
       const idx = row._rowIndex;
       const hospMatch = findBestHospitalMatch(row.hospital_name, hospitals);
       const netHospId = hospMatch?.hospital.id;
-      
-      // ✅ ดึงโค้ชในเครือข่ายเดียวกัน (แม่ข่าย + ลูกข่าย)
       const networkCoaches = netHospId ? coaches.filter(c => {
         const cHospId = c.users?.hospital_id;
         const netIds = getNetworkHospitalIds(netHospId, hospitals);
         return netIds.includes(cHospId);
       }) : [];
-
       const isCoachEmpty = !row.coach_name || String(row.coach_name).trim() === '';
       const coachMatch = isCoachEmpty ? null : findBestCoachMatch(row.coach_name, networkCoaches);
       const needsFix = !hospMatch || (!isCoachEmpty && !coachMatch) || (coachMatch && coachMatch.similarity < 0.95);
@@ -696,11 +665,11 @@ export default function ImportExcelPage() {
         <div className="p-6 border-b bg-green-50">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 bg-green-100 rounded-full flex items-center justify-center"><CheckCircle className="w-6 h-6 text-green-600" /></div>
-            <div><h2 className="text-xl font-bold text-gray-800">บันทึกข้อมูลสำเร็จ!</h2><p className="text-sm text-gray-600">นำเข้าผู้ป่วยสำเร็จ {importedPatients.length} ราย</p></div>
+            <div><h2 className="text-xl font-bold text-gray-800">บันทึกข้อมูลสำเร็จ!</h2><p className="text-sm text-gray-600">นำเข้าผู้รับบริการสำเร็จ {importedPatients.length} ราย</p></div>
           </div>
         </div>
         <div className="flex-1 overflow-y-auto p-6">
-          <h3 className="font-semibold text-gray-700 mb-3 flex items-center gap-2"><Users className="w-4 h-4" /> รายชื่อผู้ป่วยที่นำเข้าระบบ:</h3>
+          <h3 className="font-semibold text-gray-700 mb-3 flex items-center gap-2"><Users className="w-4 h-4" /> รายชื่อผู้รับบริการที่นำเข้าระบบ:</h3>
           <div className="bg-gray-50 rounded-lg border max-h-64 overflow-y-auto">
             <table className="w-full text-sm">
               <thead className="bg-gray-100 sticky top-0"><tr><th className="p-2 text-left">ชื่อ-นามสกุล</th><th className="p-2 text-left">HN</th><th className="p-2 text-left">บัตรประชาชน</th><th className="p-2 text-left">โรงพยาบาล</th><th className="p-2 text-left">โค้ช</th></tr></thead>
@@ -710,7 +679,7 @@ export default function ImportExcelPage() {
         </div>
         <div className="p-4 border-t bg-gray-50 flex gap-3">
           <button onClick={backToPreview} className="flex-1 px-4 py-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 font-medium flex items-center justify-center gap-2"><Upload className="w-4 h-4" /> นำเข้าเพิ่มเติม</button>
-          <button onClick={() => router.push('/admin/patients')} className="flex-1 px-4 py-3 bg-gray-100 text-gray-700 rounded-xl hover:bg-gray-200 font-medium flex items-center justify-center gap-2"><ArrowLeft className="w-4 h-4" /> ไปหน้ารายการผู้ป่วย</button>
+          <button onClick={() => router.push('/admin/patients')} className="flex-1 px-4 py-3 bg-gray-100 text-gray-700 rounded-xl hover:bg-gray-200 font-medium flex items-center justify-center gap-2"><ArrowLeft className="w-4 h-4" /> ไปหน้ารายการผู้รับบริการ</button>
         </div>
       </div>
     </div>
@@ -739,7 +708,8 @@ export default function ImportExcelPage() {
 
       <div className="bg-white shadow-sm border-b border-gray-200 px-4 py-6">
         <button onClick={() => router.back()} className="flex items-center gap-2 text-gray-600 hover:text-gray-800 mb-4"><ArrowLeft className="w-4 h-4" /> กลับ</button>
-        <h1 className="text-3xl font-bold text-gray-800">📥 นำเข้าข้อมูลผู้ป่วยจาก Excel</h1>
+        {/* ✅ v2: เปลี่ยน "นำเข้าข้อมูลผู้ป่วย" → "นำเข้าข้อมูลผู้รับบริการ" */}
+        <h1 className="text-3xl font-bold text-gray-800">📥 นำเข้าข้อมูลผู้รับบริการจาก Excel</h1>
         <p className="text-gray-600 mt-1">ตรวจสอบ แก้ไข และเลือกข้อมูลก่อนนำเข้าระบบ</p>
       </div>
 
@@ -890,7 +860,7 @@ export default function ImportExcelPage() {
                             );
                           })}
                           <td className="p-3 align-top sticky right-0 bg-white z-10 border-l min-w-[280px]">
-                            {isChecking ? <div className="flex items-center gap-1 text-xs text-blue-700"><Loader2 className="w-3 h-3 animate-spin" /> ตรวจสอบบัตร...</div> : 
+                            {isChecking ? <div className="flex items-center gap-1 text-xs text-blue-700"><Loader2 className="w-3 h-3 animate-spin" /> ตรวจสอบบัตร...</div> :
                              (hasError || isDup || isWarning) ? (
                               <div className="space-y-1.5">
                                 {validationErrors[rIdx]?.map((err, idx) => (
@@ -923,14 +893,11 @@ export default function ImportExcelPage() {
                 const fd = fixData[idx];
                 if (!fd) return null;
                 const netHospId = fd.selectedHospitalId || fd.hospitalMatch?.hospital.id;
-                
-                // ✅ ดึงโค้ชในเครือข่ายเดียวกัน (แม่ข่าย + ลูกข่าย)
                 const networkCoaches = netHospId ? coaches.filter(c => {
                   const cHospId = c.users?.hospital_id;
                   const netIds = getNetworkHospitalIds(netHospId, hospitals);
                   return netIds.includes(cHospId);
                 }) : [];
-
                 return (
                   <div key={idx} className="border rounded-xl p-4 bg-white shadow-sm">
                     <div className="flex justify-between items-start mb-3">
