@@ -522,7 +522,7 @@ export default function CarePathwayDashboardPage() {
                           <td className="px-6 py-3 text-center"><span className="px-2 py-1 bg-cyan-100 text-cyan-700 rounded-full text-xs font-medium">{new Date(a.appointment_date).toLocaleDateString('th-TH')}</span></td>
                           <td className="px-6 py-3 text-center"><span className={`px-2 py-1 rounded-full text-xs font-bold ${a.days_until <= 1 ? 'bg-red-100 text-red-700' : a.days_until <= 3 ? 'bg-orange-100 text-orange-700' : 'bg-cyan-100 text-cyan-700'}`}>{a.days_until === 0 ? 'วันนี้!' : `${a.days_until} วัน`}</span></td>
                           <td className="px-6 py-3 text-center">
-                            {/* ✅ v7: เปลี่ยน URL → /followup/{patient_id}?appointment_id=... */}
+                            {/* ✅ v7 แบบ A: เปลี่ยน URL → /followup/{patient_id}?appointment_id=...&from=... */}
                             <button onClick={() => { saveNavState(); router.push(`/admin/appointments/followup/${a.patient_id}?appointment_id=${a.appointment_id}&from=care-pathway-dashboard`); }} className="inline-flex items-center gap-1 px-3 py-1.5 bg-cyan-500 text-white rounded-lg text-xs hover:bg-cyan-600 transition-colors">
                               <Clock className="w-3 h-3" /> ติดตาม
                             </button>
