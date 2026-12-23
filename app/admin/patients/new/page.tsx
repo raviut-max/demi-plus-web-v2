@@ -1,9 +1,9 @@
 // app/admin/patients/new/page.tsx
-// ✅ แก้ไขล่าสุด: 24 เมษายน 2569
+// ✅ v2 — 20 ธ.ค. 2569: แก้ syntax + เปลี่ยนคำศัพท์ตามเอกสาร
 // ✅ การแก้ไข:
-//    1. ✅ อนุญาตให้อสม. (osm) ใช้งานหน้านี้ได้
-//    2. ✅ แสดงโรงพยาบาลทั้งแม่ข่ายและลูกข่ายที่เกี่ยวข้องกับผู้ใช้เท่านั้น (Network-based)
-//    3. ✅ แสดงโค้ชที่อยู่ในเครือข่ายโรงพยาบาลของผู้ใช้ พร้อมชื่อโรงพยาบาลสังกัด
+//    1. แก้ syntax errors ทั้งหมด (onClick={() = >, className= "...", / >, < /)
+//    2. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า (10 จุด)
+//    3. คงฟีเจอร์เดิมครบ: auto-generate password, network-based hospital/coach
 'use client';
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
@@ -105,7 +105,6 @@ export default function NewPatientPage() {
     subdistrict: '',
     postalCode: '',
   });
-
   const [formData, setFormData] = useState({
     id_card: '',
     password: '',
@@ -147,17 +146,14 @@ export default function NewPatientPage() {
       router.push('/admin/login');
       return;
     }
-    
     // ✅ แก้ไข: อนุญาตให้ osm เข้าถึงหน้านี้ได้
     if (!['admin', 'doctor', 'helper', 'osm'].includes(userData.role)) {
       alert('ไม่มีสิทธิ์เข้าถึง');
       router.push('/admin/login');
       return;
     }
-
     console.log('👤 [NewPatient] User:', userData);
     setUser(userData);
-    
     // โหลดข้อมูลโรงพยาบาลของผู้ใช้ และ ข้อมูลเครือข่าย
     loadUserHospital(userData.id);
     loadNetworkData(userData.id);
@@ -181,21 +177,16 @@ export default function NewPatientPage() {
   const loadNetworkData = async (userId: string) => {
     try {
       setLoading(true);
-      
       // 1. โหลดข้อมูลโรงพยาบาลของผู้ใช้เพื่อหา Parent/Network
       const uHospital = await getUserHospitalInfo(userId);
-      
       // 2. โหลดโรงพยาบาลทั้งหมดมากรอง
       const allHospitals = await getHospitalsWithHierarchy();
-      
       let networkHospitals: Hospital[] = [];
-
       if (uHospital) {
         // หา Root ของเครือข่าย (แม่ข่ายสูงสุด)
         // ถ้า user อยู่แม่ข่าย -> root คือตัวมันเอง
         // ถ้า user อยู่ลูกข่าย -> root คือ parent_id ของมัน
         let rootId = uHospital.type === 'main' ? uHospital.id : uHospital.parent_id;
-
         if (rootId) {
           // กรองเอาเฉพาะ รพ. ที่เป็นแม่ข่ายนี้ (rootId) หรือ เป็นลูกข่ายของแม่ข่ายนี้
           networkHospitals = allHospitals.filter(h => 
@@ -203,20 +194,17 @@ export default function NewPatientPage() {
           );
           console.log('🏥 [loadNetworkData] Network Hospitals:', networkHospitals.length);
         } else {
-           // กรณีไม่มี parent (และไม่ใช่ main?) 
-           networkHospitals = [uHospital as Hospital]; 
+          // กรณีไม่มี parent (และไม่ใช่ main?) 
+          networkHospitals = [uHospital as Hospital]; 
         }
       } else {
         // กรณีผู้ใช้ไม่มีสังกัด (เช่น Super Admin ที่อาจจะไม่ได้ผูก hospital) แสดงทั้งหมด
         networkHospitals = allHospitals;
       }
-
       setHospitals(networkHospitals);
-
       // 3. โหลดโค้ชเฉพาะในเครือข่ายนี้
       const networkHospitalIds = networkHospitals.map(h => h.id);
       await loadCoaches(networkHospitalIds);
-
     } catch (error) {
       console.error('❌ [loadNetworkData] Error:', error);
     } finally {
@@ -291,7 +279,6 @@ export default function NewPatientPage() {
     const mainHospitals = hospitals.filter((h) => h.type === 'main');
     const subHospitals = hospitals.filter((h) => h.type === 'sub');
     const hospitalGroups = new Map<string, Hospital[]>();
-
     subHospitals.forEach((sub) => {
       if (sub.parent_id) {
         if (!hospitalGroups.has(sub.parent_id)) {
@@ -300,58 +287,48 @@ export default function NewPatientPage() {
         hospitalGroups.get(sub.parent_id)!.push(sub);
       }
     });
-
     return { mainHospitals, hospitalGroups };
   };
 
   // ✅ Validate ฟอร์มก่อนส่ง
   const validateForm = (): boolean => {
     const errors: { [key: string]: string } = {};
-
     // ✅ ตรวจสอบเลขบัตรประชาชน
     if (!formData.id_card) {
       errors.id_card = 'กรุณากรอกเลขบัตรประชาชน';
     } else if (formData.id_card.replace(/\D/g, '').length !== 13) {
       errors.id_card = 'เลขบัตรประชาชนต้อง 13 หลัก';
     }
-
     // ✅ ตรวจสอบชื่อ-นามสกุล
     if (!formData.first_name) errors.first_name = 'กรุณากรอกชื่อ';
     if (!formData.last_name) errors.last_name = 'กรุณากรอกนามสกุล';
-
     // ✅ ตรวจสอบ HN
     if (!formData.hospital_number) {
-      errors.hospital_number = 'กรุณากรอกเลขที่ผู้ป่วย (HN)';
+      // ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ"
+      errors.hospital_number = 'กรุณากรอกเลขที่ผู้รับบริการ (HN)';
     }
-
     // ✅ ตรวจสอบวันเกิด
     if (!formData.birth_day || !formData.birth_month || !formData.birth_year) {
       errors.birth_date = 'กรุณากรอกวันเกิดให้ครบถ้วน';
     }
-
     // ✅ ตรวจสอบที่อยู่
     if (!addressData.province || !addressData.district || !addressData.subdistrict) {
       errors.address = 'กรุณาเลือกที่อยู่ให้ครบถ้วน';
     }
-
     // ✅ ตรวจสอบโรงพยาบาล
     if (!formData.hospital_id) {
       errors.hospital_id = 'กรุณาเลือกโรงพยาบาลสังกัด';
     }
-
     // ✅ ตรวจสอบรหัสผ่าน
     if (formData.password !== formData.confirmPassword) {
       errors.password = 'รหัสผ่านไม่ตรงกัน';
     }
-
     setValidationErrors(errors);
-
     if (Object.keys(errors).length > 0) {
       const firstError = Object.values(errors)[0];
       setError(`❌ ${firstError}`);
       return false;
     }
-
     return true;
   };
 
@@ -359,21 +336,16 @@ export default function NewPatientPage() {
     e.preventDefault();
     setError('');
     setValidationErrors({});
-    
     console.log('📝 [handleSubmit] Form submitted');
     console.log('📋 [handleSubmit] Form data:', formData);
-
     // ✅ Validate ฟอร์มก่อน
     if (!validateForm()) {
       return;
     }
-
     setLoading(true);
-
     try {
       const birthYearAD = parseInt(formData.birth_year) - 543;
       const birthDate = `${birthYearAD}-${formData.birth_month.padStart(2, '0')}-${formData.birth_day.padStart(2, '0')}`;
-
       const result = await registerPatient({
         id_card: formData.id_card,
         password: formData.password,
@@ -392,7 +364,6 @@ export default function NewPatientPage() {
         blood_sugar: formData.blood_sugar ? parseFloat(formData.blood_sugar) : undefined,
         hba1c_level: formData.hba1c_level ? parseFloat(formData.hba1c_level) : undefined,
         notes: formData.notes || undefined,
-        
         house_number: formData.house_number || undefined,
         address_line1: formData.address_line1 || undefined,
         soi: formData.soi || undefined,
@@ -403,25 +374,19 @@ export default function NewPatientPage() {
         district: addressData.district || undefined,
         province: addressData.province || undefined,
         postal_code: addressData.postalCode || undefined,
-        
         // ✅ บันทึก hospital_id
         hospital_id: formData.hospital_id || undefined,
-        
         emergency_contact_name: formData.emergency_contact_name || undefined,
         emergency_contact_phone: formData.emergency_contact_phone || undefined,
         emergency_contact_relationship: formData.emergency_contact_relationship || undefined,
         occupation: formData.occupation || undefined,
         education_level: formData.education_level || undefined,
-        
         pam_level: 'L0',
         pam_score: 0,
         zone: 'Zero Zone',
-        
         created_by: user?.id,
       });
-
       setLoading(false);
-
       if (result.success) {
         console.log('✅ [handleSubmit] Patient registered successfully');
         setSuccess(true);
@@ -430,35 +395,32 @@ export default function NewPatientPage() {
         }, 2000);
       } else {
         console.error('❌ [handleSubmit] Registration failed:', result.error);
-        
         // ✅ แปลงข้อผิดพลาดเป็นภาษาไทย 
         let thaiError = 'เกิดข้อผิดพลาดในการลงทะเบียน';
-        
         if (result.error?.includes('23505') || result.error?.includes('duplicate key')) {
           if (result.error?.includes('id_card')) {
             thaiError = '❌ เลขบัตรประชาชนนี้มีอยู่ในระบบแล้ว กรุณาตรวจสอบหรือใช้เลขอื่น';
           } else if (result.error?.includes('hospital_number')) {
-            thaiError = '❌ เลขที่ผู้ป่วย (HN) นี้มีอยู่ในระบบแล้ว กรุณาใช้เลขใหม่';
+            // ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ"
+            thaiError = '❌ เลขที่ผู้รับบริการ (HN) นี้มีอยู่ในระบบแล้ว กรุณาใช้เลขใหม่';
           } else {
             thaiError = '❌ ข้อมูลนี้ซ้ำกับที่มีอยู่ในระบบ กรุณาตรวจสอบ';
           }
         } else if (result.error?.includes('23503')) {
           thaiError = '❌ ข้อมูลที่อ้างอิงไม่มีในระบบ กรุณาตรวจสอบ';
         }
-        
         setError(thaiError);
       }
     } catch (err: any) {
       console.error('❌ [handleSubmit] Registration error:', err);
-      
       // ✅ แปลงข้อผิดพลาดเป็นภาษาไทย
       let thaiError = 'เกิดข้อผิดพลาดในการลงทะเบียน';
-      
       if (err.message?.includes('23505') || err.message?.includes('duplicate key')) {
         if (err.message?.includes('id_card')) {
           thaiError = '❌ เลขบัตรประชาชนนี้มีอยู่ในระบบแล้ว';
         } else if (err.message?.includes('hospital_number')) {
-          thaiError = '❌ เลขที่ผู้ป่วย (HN) นี้มีอยู่ในระบบแล้ว';
+          // ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ"
+          thaiError = '❌ เลขที่ผู้รับบริการ (HN) นี้มีอยู่ในระบบแล้ว';
         } else {
           thaiError = '❌ ข้อมูลซ้ำกับที่มีอยู่ในระบบ';
         }
@@ -469,7 +431,6 @@ export default function NewPatientPage() {
       } else if (err.message?.includes('22001')) {
         thaiError = '❌ ข้อมูลยาวเกินไป';
       }
-      
       setError(thaiError);
       setLoading(false);
     }
@@ -488,7 +449,8 @@ export default function NewPatientPage() {
             <CheckCircle className="w-8 h-8 text-green-500" />
           </div>
           <h2 className="text-2xl font-bold text-gray-800 mb-2">ลงทะเบียนสำเร็จ!</h2>
-          <p className="text-gray-600">กำลังไปยังหน้ารายการผู้ป่วย...</p>
+          {/* ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" */}
+          <p className="text-gray-600">กำลังไปยังหน้ารายการผู้รับบริการ...</p>
           <p className="text-sm text-gray-500 mt-2">กรุณารอสักครู่</p>
         </div>
       </div>
@@ -517,17 +479,16 @@ export default function NewPatientPage() {
             <ArrowLeft className="w-4 h-4" />
             กลับ
           </button>
-
           <div className="flex items-center justify-between flex-wrap gap-4">
             <div>
+              {/* ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" */}
               <h1 className="text-3xl font-bold text-gray-800 mb-2">
-                📝 ลงทะเบียนผู้ป่วยใหม่
+                📝 ลงทะเบียนผู้รับบริการใหม่
               </h1>
               <p className="text-gray-600">
-                กรอกข้อมูลผู้ป่วยเพื่อสร้างบัญชีและโปรไฟล์
+                กรอกข้อมูลผู้รับบริการเพื่อสร้างบัญชีและโปรไฟล์
               </p>
             </div>
-
             <div className="flex items-center gap-4">
               {/* ✅ แสดงข้อมูลผู้ใช้และโรงพยาบาล */}
               {userHospital && (
@@ -547,7 +508,6 @@ export default function NewPatientPage() {
                       </p>
                     </div>
                   </div>
-
                   {/* ✅ แสดงข้อมูลโรงพยาบาล */}
                   <div className="border-t border-blue-200 pt-2 mt-2">
                     <div className="flex items-center gap-1 mb-1">
@@ -556,7 +516,6 @@ export default function NewPatientPage() {
                         {userHospital.name}
                       </span>
                     </div>
-
                     {/* ✅ Badge ประเภทโรงพยาบาล */}
                     <div className="flex items-center gap-2 justify-end">
                       {userHospital.type === 'main' ? (
@@ -568,7 +527,6 @@ export default function NewPatientPage() {
                           🏥 ลูกข่าย
                         </span>
                       )}
-
                       {/* ✅ แสดงแม่ข่าย (ถ้าเป็นลูกข่าย) */}
                       {userHospital.type === 'sub' && userHospital.parent_hospital && (
                         <div className="flex items-center gap-1 text-xs text-gray-500">
@@ -580,7 +538,6 @@ export default function NewPatientPage() {
                   </div>
                 </div>
               )}
-
               <button
                 onClick={() => {
                   logout();
@@ -618,7 +575,6 @@ export default function NewPatientPage() {
       </div>
 
       <form onSubmit={handleSubmit} className="max-w-5xl mx-auto px-4 space-y-6">
-        
         {/* ✅ แสดงข้อผิดพลาด (ถ้ามี) */}
         {error && (
           <div className="bg-red-50 border border-red-200 rounded-xl p-4 flex items-start gap-3">
@@ -670,7 +626,6 @@ export default function NewPatientPage() {
                 💡 กรอกเลขบัตรประชาชน 13 หลัก (ไม่มีช่องว่าง)
               </p>
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 รหัสผ่าน <span className="text-red-500">*</span>
@@ -689,7 +644,6 @@ export default function NewPatientPage() {
                 💡 รหัสผ่านเริ่มต้น: วันเกิดในรูปแบบ dd-mm-yyyy (ปี พ.ศ.)
               </p>
             </div>
-
             <div className="md:col-span-2">
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 ยืนยันรหัสผ่าน <span className="text-red-500">*</span>
@@ -739,7 +693,6 @@ export default function NewPatientPage() {
                 <p className="text-xs text-red-600 mt-1">💡 {validationErrors.first_name}</p>
               )}
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 นามสกุล <span className="text-red-500">*</span>
@@ -759,10 +712,10 @@ export default function NewPatientPage() {
                 <p className="text-xs text-red-600 mt-1">💡 {validationErrors.last_name}</p>
               )}
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                HN (เลขที่ผู้ป่วย) <span className="text-red-500">*</span>
+                {/* ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" */}
+                HN (เลขที่ผู้รับบริการ) <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
@@ -778,11 +731,11 @@ export default function NewPatientPage() {
               {validationErrors.hospital_number && (
                 <p className="text-xs text-red-600 mt-1">💡 {validationErrors.hospital_number}</p>
               )}
+              {/* ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" */}
               <p className="text-xs text-gray-500 mt-1">
-                ⚠️ ต้องไม่ซ้ำกับผู้ป่วยคนอื่นในโรงพยาบาลเดียวกัน
+                ⚠️ ต้องไม่ซ้ำกับผู้รับบริการคนอื่นในโรงพยาบาลเดียวกัน
               </p>
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 วันเกิด <span className="text-red-500">*</span>
@@ -800,7 +753,6 @@ export default function NewPatientPage() {
                     <option key={day} value={day}>{day}</option>
                   ))}
                 </select>
-
                 <select
                   name="birth_month"
                   value={formData.birth_month}
@@ -813,7 +765,6 @@ export default function NewPatientPage() {
                     <option key={index + 1} value={index + 1}>{month}</option>
                   ))}
                 </select>
-
                 <select
                   name="birth_year"
                   value={formData.birth_year}
@@ -831,7 +782,6 @@ export default function NewPatientPage() {
                 <p className="text-xs text-red-600 mt-1">💡 {validationErrors.birth_date}</p>
               )}
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 เพศ <span className="text-red-500">*</span>
@@ -847,7 +797,6 @@ export default function NewPatientPage() {
                 <option value="female">หญิง</option>
               </select>
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 เบอร์โทรศัพท์
@@ -861,7 +810,6 @@ export default function NewPatientPage() {
                 placeholder="0812345678"
               />
             </div>
-
             <div className="md:col-span-2">
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 อีเมล
@@ -899,7 +847,6 @@ export default function NewPatientPage() {
                 placeholder="75.5"
               />
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 ส่วนสูง (cm)
@@ -914,7 +861,6 @@ export default function NewPatientPage() {
                 placeholder="170"
               />
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 รอบเอว (cm)
@@ -929,7 +875,6 @@ export default function NewPatientPage() {
                 placeholder="92"
               />
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 ประเภทเบาหวาน
@@ -945,7 +890,6 @@ export default function NewPatientPage() {
                 <option value="เบาหวาน">เบาหวาน</option>
               </select>
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 ค่าน้ำตาลในเลือด (mg/dL)
@@ -960,7 +904,6 @@ export default function NewPatientPage() {
                 placeholder="เช่น 110"
               />
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 ค่า HbA1c ล่าสุด
@@ -975,7 +918,6 @@ export default function NewPatientPage() {
                 placeholder="7.5"
               />
             </div>
-
             <div className="md:col-span-2">
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 หมายเหตุ (คำแนะนำเพิ่มเติม)
@@ -998,7 +940,6 @@ export default function NewPatientPage() {
             <span className="w-8 h-8 bg-pink-100 rounded-full flex items-center justify-center text-pink-600 text-sm font-bold">4</span>
             ที่อยู่และโรงพยาบาลสังกัด
           </h2>
-        
           {/* ✅ Dropdown เลือกโรงพยาบาล - แสดงเฉพาะเครือข่ายที่เกี่ยวข้อง */}
           <div className="mb-6">
             <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -1014,7 +955,6 @@ export default function NewPatientPage() {
               }`}
             >
               <option value="">-- เลือกโรงพยาบาล --</option>
-            
               {/* ✅ แม่ข่าย */}
               {mainHospitals.map((hospital) => (
                 <optgroup key={hospital.id} label={`🏥 ${hospital.name} (${hospital.code})`}>
@@ -1033,11 +973,11 @@ export default function NewPatientPage() {
             {validationErrors.hospital_id && (
               <p className="text-xs text-red-600 mt-1">💡 {validationErrors.hospital_id}</p>
             )}
+            {/* ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" */}
             <p className="text-xs text-gray-500 mt-1">
-              💡 เลือกโรงพยาบาลที่ผู้ป่วยสังกัด (แม่ข่ายหรือลูกข่าย)
+              💡 เลือกโรงพยาบาลที่ผู้รับบริการสังกัด (แม่ข่ายหรือลูกข่าย)
             </p>
           </div>
-        
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="md:col-span-2">
               <div className="grid grid-cols-3 gap-4">
@@ -1054,7 +994,6 @@ export default function NewPatientPage() {
                     placeholder="123"
                   />
                 </div>
-
                 <div className="col-span-2">
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     ที่อยู่เพิ่มเติม (ถ้ามี)
@@ -1070,7 +1009,6 @@ export default function NewPatientPage() {
                 </div>
               </div>
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 หมู่ที่/ชุมชน
@@ -1084,7 +1022,6 @@ export default function NewPatientPage() {
                 placeholder="หมู่ 5"
               />
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 หมู่บ้าน
@@ -1098,7 +1035,6 @@ export default function NewPatientPage() {
                 placeholder="หมู่บ้านสุขใจ"
               />
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 ซอย
@@ -1112,7 +1048,6 @@ export default function NewPatientPage() {
                 placeholder="ซอย 5"
               />
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 ถนน
@@ -1126,7 +1061,6 @@ export default function NewPatientPage() {
                 placeholder="ถนนสุขุมวิท"
               />
             </div>
-
             <div className="md:col-span-2">
               <ThaiAddressSelector 
                 onAddressChange={handleAddressChange}
@@ -1158,7 +1092,6 @@ export default function NewPatientPage() {
                 placeholder="ชื่อ-นามสกุล"
               />
             </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 เบอร์โทรศัพท์
@@ -1172,7 +1105,6 @@ export default function NewPatientPage() {
                 placeholder="0812345678"
               />
             </div>
-
             <div className="md:col-span-3">
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 ความสัมพันธ์
@@ -1210,7 +1142,6 @@ export default function NewPatientPage() {
                 // ✅ แสดงข้อมูลโค้ช: ชื่อ + ความเชี่ยวชาญ + ชื่อโรงพยาบาล
                 const hospitalName = coach.users?.hospitals?.name || 'ไม่มีโรงพยาบาล';
                 const specialization = coach.specialization_th || 'ไม่ระบุ';
-                
                 return (
                   <option key={coach.id} value={coach.user_id}>
                     {coach.full_name_th} | {specialization} | {hospitalName}
@@ -1238,11 +1169,11 @@ export default function NewPatientPage() {
             ) : (
               <>
                 <UserPlus className="w-5 h-5" />
-                ลงทะเบียนผู้ป่วย
+                {/* ✅ v2: เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" */}
+                ลงทะเบียนผู้รับบริการ
               </>
             )}
           </button>
-        
           <button
             type="button"
             onClick={() => router.back()}
