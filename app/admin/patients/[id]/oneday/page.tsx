@@ -1,11 +1,9 @@
 // app/admin/patients/[id]/oneday/page.tsx
-// ✅ v2 — 20 ธ.ค. 2569: แก้ syntax + เปลี่ยนคำศัพท์ตามเอกสาร
-// ✅ การแก้ไข:
-//    1. แก้ syntax errors ทั้งหมด (& &, = >, space ใน identifier, className= "...")
-//    2. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
-//    3. เปลี่ยน "PAM Level" → "ระดับความพร้อม"
-//    4. เปลี่ยนคำอธิบายขั้น 3: "แยกตามระดับ PAM Level (L2/L3 หรือ L4)" → "แยกตามระดับความพร้อม (ระดับ 2/3 หรือ 4)"
-//    5. เปลี่ยน "กลับหน้าผู้ป่วย" → "กลับหน้าผู้รับบริการ"
+// ✅ v3 — 24 ธ.ค. 2569: เพิ่มฟีเจอร์บันทึกกิจกรรมย้อนหลัง
+//    - ปุ่ม ✏️ บันทึกด้านขวาของแต่ละวันในแถบ 7 วัน
+//    - Modal ติ๊กกิจกรรมตามหมวดหมู่ (อาหาร/ออกกำลังกาย/วัด/พักผ่อน)
+//    - บันทึก/อัปเดตลง Supabase (upsert records)
+//    - Reload data หลังบันทึก
 'use client';
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -13,7 +11,8 @@ import { supabase } from '@/lib/supabase/client';
 import { checkSession, isSuperAdmin, getAccessibleHospitalIds } from '@/lib/supabase/queries';
 import {
   ArrowLeft, Loader2, AlertCircle, CheckCircle2, XCircle,
-  Utensils, Dumbbell, Activity, Moon, Calendar, ChevronLeft, ChevronRight
+  Utensils, Dumbbell, Activity, Moon, Calendar,
+  Edit3, Save, X, Check
 } from 'lucide-react';
 
 // ============================================================
@@ -68,6 +67,12 @@ function OneDayContent() {
   const [errorDetail, setErrorDetail] = useState('');
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
+  // ✅ v3: Modal บันทึก
+  const [showRecordModal, setShowRecordModal] = useState(false);
+  const [recordDate, setRecordDate] = useState<string>('');
+  const [checkedActivities, setCheckedActivities] = useState<Set<string>>(new Set());
+  const [savingRecord, setSavingRecord] = useState(false);
+
   useEffect(() => {
     const userData = checkSession();
     if (!userData) { router.push('/admin/login'); return; }
@@ -103,7 +108,7 @@ function OneDayContent() {
       }
       setPatient(prof);
 
-      // 2. โหลดกิจกรรมที่ตรงกับระดับความพร้อมของผู้รับบริการ (หรือ ALL)
+      // 2. โหลดกิจกรรมตามระดับความพร้อม
       const pamLevel = prof.pam_level || 'L2';
       const { data: actsData, error: e2 } = await supabase
         .from('activities')
@@ -126,7 +131,6 @@ function OneDayContent() {
       if (e3) console.warn('[OneDay] records error:', e3.message);
       setRecords(recData || []);
 
-      // ตั้งค่า selectedDate เป็นวันที่มีบันทึกล่าสุด หรือ วันนี้
       if (recData && recData.length > 0) {
         setSelectedDate(recData[0].record_date);
       }
@@ -142,7 +146,7 @@ function OneDayContent() {
   useEffect(() => { loadData(); }, [loadData]);
 
   // ============================================================
-  // 🧮 คำนวณข้อมูล
+  // 📊 คำนวณข้อมูล
   // ============================================================
   const last7Days = Array.from({ length: 7 }, (_, i) => {
     const d = new Date();
@@ -183,6 +187,67 @@ function OneDayContent() {
       router.push(`/admin/patients/${patientId}/care-pathway`);
     } else {
       router.push(`/admin/patients/${patientId}`);
+    }
+  };
+
+  // ============================================================
+  // ✏️ v3: เปิด Modal บันทึก
+  // ============================================================
+  const openRecordModal = (dateStr: string) => {
+    setRecordDate(dateStr);
+    // โหลด activities ที่ติ๊กแล้วของวันนั้น
+    const dayRecords = records.filter(r => r.record_date === dateStr && r.is_completed);
+    const checked = new Set(dayRecords.map(r => r.activity_id));
+    setCheckedActivities(checked);
+    setShowRecordModal(true);
+  };
+
+  const toggleActivity = (activityId: string) => {
+    setCheckedActivities(prev => {
+      const next = new Set(prev);
+      if (next.has(activityId)) next.delete(activityId);
+      else next.add(activityId);
+      return next;
+    });
+  };
+
+  const handleSaveRecord = async () => {
+    if (!recordDate || !patient) return;
+    setSavingRecord(true);
+    try {
+      // ลบ records เก่าของวันนั้น
+      await supabase
+        .from('records')
+        .delete()
+        .eq('user_id', patientId)
+        .eq('record_date', recordDate);
+
+      // Insert records ใหม่ (เฉพาะที่ติ๊ก)
+      const newRecords = Array.from(checkedActivities).map(actId => ({
+        user_id: patientId,
+        activity_id: actId,
+        record_date: recordDate,
+        is_completed: true,
+        created_at: new Date().toISOString(),
+      }));
+
+      if (newRecords.length > 0) {
+        const { error } = await supabase
+          .from('records')
+          .insert(newRecords);
+        if (error) throw error;
+      }
+
+      // Reload data
+      await loadData();
+      setShowRecordModal(false);
+      setRecordDate('');
+      setCheckedActivities(new Set());
+    } catch (e: any) {
+      console.error('❌ [saveRecord]', e);
+      alert('❌ บันทึกไม่สำเร็จ: ' + (e?.message || ''));
+    } finally {
+      setSavingRecord(false);
     }
   };
 
@@ -236,45 +301,58 @@ function OneDayContent() {
       </div>
 
       <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
-        {/* ===== แถบเลือก 7 วันล่าสุด ===== */}
+        {/* ===== แถบเลือก 7 วันล่าสุด + ปุ่มบันทึก ===== */}
         <div className="bg-white rounded-xl shadow-sm border p-4">
-          <h3 className="text-sm font-semibold text-gray-700 mb-3 flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-blue-600" /> ภาพรวม 7 วันล่าสุด
-          </h3>
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-blue-600" /> ภาพรวม 7 วันล่าสุด
+            </h3>
+            <p className="text-xs text-gray-500">กด ✏️ เพื่อบันทึก/แก้ไขกิจกรรมของวันนั้น</p>
+          </div>
           <div className="flex gap-2 overflow-x-auto pb-2">
             {last7Days.map(dateStr => {
               const stats = getDayStats(dateStr);
               const isSelected = selectedDate === dateStr;
               const isToday = dateStr === new Date().toISOString().split('T')[0];
               return (
-                <button
-                  key={dateStr}
-                  onClick={() => setSelectedDate(dateStr)}
-                  className={`shrink-0 w-20 p-3 rounded-xl border-2 text-center transition-all ${
-                    isSelected
-                      ? 'border-blue-500 bg-blue-50 shadow-md'
-                      : 'border-gray-200 bg-white hover:border-blue-300'
-                  }`}
-                >
-                  <p className={`text-xs font-bold ${isToday ? 'text-blue-600' : 'text-gray-600'}`}>
-                    {isToday ? 'วันนี้' : formatThaiDate(dateStr).split(' ')[0]}
-                  </p>
-                  <p className="text-lg font-bold text-gray-800 mt-1">
-                    {new Date(dateStr).getDate()}
-                  </p>
-                  <div className="mt-2">
-                    {stats.total > 0 ? (
-                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                        stats.pct >= 80 ? 'bg-green-100 text-green-700' :
-                        stats.pct >= 50 ? 'bg-yellow-100 text-yellow-700' : 'bg-red-100 text-red-700'
-                      }`}>
-                        {stats.done}/{stats.total}
-                      </span>
-                    ) : (
-                      <span className="text-[10px] text-gray-400">ไม่มีข้อมูล</span>
-                    )}
-                  </div>
-                </button>
+                <div key={dateStr} className="shrink-0 flex flex-col items-center gap-2">
+                  <button
+                    onClick={() => setSelectedDate(dateStr)}
+                    className={`w-20 p-3 rounded-xl border-2 text-center transition-all ${
+                      isSelected
+                        ? 'border-blue-500 bg-blue-50 shadow-md'
+                        : 'border-gray-200 bg-white hover:border-blue-300'
+                    }`}
+                  >
+                    <p className={`text-xs font-bold ${isToday ? 'text-blue-600' : 'text-gray-600'}`}>
+                      {isToday ? 'วันนี้' : formatThaiDate(dateStr).split(' ')[0]}
+                    </p>
+                    <p className="text-lg font-bold text-gray-800 mt-1">
+                      {new Date(dateStr).getDate()}
+                    </p>
+                    <div className="mt-2">
+                      {stats.total > 0 ? (
+                        <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                          stats.pct >= 80 ? 'bg-green-100 text-green-700' :
+                          stats.pct >= 50 ? 'bg-yellow-100 text-yellow-700' : 'bg-red-100 text-red-700'
+                        }`}>
+                          {stats.done}/{stats.total}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-gray-400">ไม่มีข้อมูล</span>
+                      )}
+                    </div>
+                  </button>
+                  {/* ✅ v3: ปุ่มบันทึกด้านขวาของแต่ละวัน */}
+                  <button
+                    onClick={() => openRecordModal(dateStr)}
+                    className="w-20 py-1.5 bg-gradient-to-r from-blue-500 to-cyan-500 text-white rounded-lg text-xs font-medium hover:from-blue-600 hover:to-cyan-600 transition-all flex items-center justify-center gap-1 shadow-sm"
+                    title={`บันทึกกิจกรรมวันที่ ${formatThaiDate(dateStr)}`}
+                  >
+                    <Edit3 className="w-3 h-3" />
+                    บันทึก
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -311,7 +389,6 @@ function OneDayContent() {
                   <div className="divide-y divide-gray-200/50">
                     {items.map(item => (
                       <div key={item.id} className="p-4 flex items-start gap-3">
-                        {/* สถานะ */}
                         <div className="shrink-0 mt-0.5">
                           {item.isRecorded ? (
                             item.isCompleted ? (
@@ -323,7 +400,6 @@ function OneDayContent() {
                             <div className="w-6 h-6 rounded-full border-2 border-gray-300" />
                           )}
                         </div>
-                        {/* เนื้อหา */}
                         <div className="flex-1 min-w-0">
                           <p className={`text-sm font-medium ${item.isCompleted ? 'text-gray-800' : 'text-gray-500 line-through'}`}>
                             {item.activity_name_th}
@@ -344,7 +420,6 @@ function OneDayContent() {
               );
             })}
           </div>
-          {/* Empty State กรณีไม่มีกิจกรรมเลยใน Level นี้ */}
           {Object.values(groupedActivities).flat().length === 0 && (
             <div className="text-center py-12 bg-white rounded-xl border border-dashed">
               <AlertCircle className="w-12 h-12 mx-auto mb-3 text-gray-300" />
@@ -353,6 +428,108 @@ function OneDayContent() {
           )}
         </div>
       </div>
+
+      {/* ============================================================ */}
+      {/* ✅ v3: Modal บันทึกกิจกรรม */}
+      {/* ============================================================ */}
+      {showRecordModal && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+            {/* Header Modal */}
+            <div className="sticky top-0 bg-white border-b border-gray-200 p-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
+                  <Edit3 className="w-5 h-5 text-blue-600" />
+                  บันทึกกิจกรรม
+                </h3>
+                <p className="text-sm text-gray-500">
+                  วันที่: {formatThaiDate(recordDate)}
+                </p>
+              </div>
+              <button
+                onClick={() => { setShowRecordModal(false); setRecordDate(''); }}
+                className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Body Modal */}
+            <div className="p-4 space-y-4">
+              {(['food', 'exercise', 'measurement', 'rest'] as const).map(type => {
+                const meta = CATEGORY_META[type];
+                const Icon = meta.icon;
+                const items = activities.filter(a => a.activity_type === type);
+                if (items.length === 0) return null;
+                return (
+                  <div key={type} className={`rounded-lg border-2 ${meta.bg} p-4`}>
+                    <h4 className={`font-bold mb-3 flex items-center gap-2 ${meta.color}`}>
+                      <Icon className="w-4 h-4" />
+                      {meta.label}
+                    </h4>
+                    <div className="space-y-2">
+                      {items.map(act => {
+                        const isChecked = checkedActivities.has(act.id);
+                        return (
+                          <label
+                            key={act.id}
+                            className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-all ${
+                              isChecked
+                                ? 'bg-white border-blue-300 shadow-sm'
+                                : 'bg-white/50 border-gray-200 hover:border-gray-300'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleActivity(act.id)}
+                              className="w-5 h-5 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                            />
+                            <span className={`text-sm font-medium ${isChecked ? 'text-gray-800' : 'text-gray-600'}`}>
+                              {act.activity_name_th}
+                            </span>
+                            {isChecked && (
+                              <Check className="w-4 h-4 text-green-600 ml-auto" />
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Footer Modal */}
+            <div className="sticky bottom-0 bg-white border-t border-gray-200 p-4 flex gap-3">
+              <button
+                onClick={() => { setShowRecordModal(false); setRecordDate(''); }}
+                className="flex-1 px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 font-medium"
+                disabled={savingRecord}
+              >
+                ยกเลิก
+              </button>
+              <button
+                onClick={handleSaveRecord}
+                disabled={savingRecord}
+                className="flex-1 px-4 py-2 bg-gradient-to-r from-blue-500 to-cyan-500 text-white rounded-lg hover:from-blue-600 hover:to-cyan-600 font-medium flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {savingRecord ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    กำลังบันทึก...
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-4 h-4" />
+                    บันทึก ({checkedActivities.size} รายการ)
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
