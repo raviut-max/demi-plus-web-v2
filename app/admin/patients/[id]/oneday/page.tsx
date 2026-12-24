@@ -1,10 +1,11 @@
 // app/admin/patients/[id]/oneday/page.tsx
-// ✅ v4 — 24 ธ.ค. 2569: แก้ error "duplicate key records_user_activity_date_unique"
-//    - เปลี่ยน delete+insert → upsert(onConflict) + ลบเฉพาะรายการที่ไม่ได้ติ๊ก
-//    - check error ทุก query + fallback delete-all→insert ถ้า RLS ไม่อนุญาต update
-//    - คงฟีเจอร์ v3: ปุ่ม ✏️ บันทึก 7 วัน, modal ติ๊กกิจกรรม, pre-check, reload
+// ✅ v5 — 24 ธ.ค. 2569: แก้บั๊ก "บันทึกวันย้อนหลังแล้วเด้งไปวันที่มีบันทึกล่าสุด"
+//    - loadData: ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว (ไม่บังคับทุก reload)
+//    - handleSaveRecord: หลังบันทึก → setSelectedDate(recordDate) ยืนวันที่เพิ่งบันทึก
+//    - v4: upsert แก้ duplicate key records_user_activity_date_unique (คงไว้)
+//    - v3: ปุ่ม ✏️ บันทึก 7 วัน + modal ติ๊กกิจกรรม (คงไว้)
 'use client';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase/client';
 import { checkSession, isSuperAdmin, getAccessibleHospitalIds } from '@/lib/supabase/queries';
@@ -65,6 +66,9 @@ function OneDayContent() {
   const [loading, setLoading] = useState(true);
   const [errorDetail, setErrorDetail] = useState('');
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
+
+  // ✅ v5: ref — set selectedDate เฉพาะครั้งแรกครั้งเดียว
+  const initialDateDoneRef = useRef(false);
 
   // Modal บันทึก
   const [showRecordModal, setShowRecordModal] = useState(false);
@@ -127,9 +131,15 @@ function OneDayContent() {
       if (e3) console.warn('[OneDay] records error:', e3.message);
       setRecords(recData || []);
 
-      if (recData && recData.length > 0) {
-        setSelectedDate(recData[0].record_date);
+      // ✅ v5: ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว
+      //    (เดิมบังคับทุก reload → ทำให้เด้งไปวันที่มีบันทึกล่าสุด)
+      if (!initialDateDoneRef.current) {
+        if (recData && recData.length > 0) {
+          setSelectedDate(recData[0].record_date);
+        }
+        initialDateDoneRef.current = true;
       }
+
       setErrorDetail('');
     } catch (e: any) {
       console.error('❌ [OneDay]', e);
@@ -187,10 +197,12 @@ function OneDayContent() {
   };
 
   // ============================================================
-  // ✏️ เปิด Modal บันทึก (pre-check ของวันนั้น)
+  // ✏️ เปิด Modal บันทึก (pre-check ของวันที่ที่กด)
   // ============================================================
   const openRecordModal = (dateStr: string) => {
     setRecordDate(dateStr);
+    // ✅ v5: ยืน selectedDate ตามวันที่ที่จะบันทึก ด้วย (กันสับสน)
+    setSelectedDate(dateStr);
     const dayRecords = records.filter(r => r.record_date === dateStr && r.is_completed);
     const checked = new Set(dayRecords.map(r => r.activity_id));
     setCheckedActivities(checked);
@@ -207,14 +219,13 @@ function OneDayContent() {
   };
 
   // ============================================================
-  // ✅ v4: handleSaveRecord — upsert + check error + fallback
-  //    แก้ "duplicate key records_user_activity_date_unique"
+  // ✅ v4+v5: handleSaveRecord — upsert + ยืนวันที่บันทึก
   // ============================================================
   const handleSaveRecord = async () => {
     if (!recordDate) return;
     setSavingRecord(true);
     try {
-      // ขั้น 1: โหลด records เดิมของวันนั้น
+      // ขั้น 1: โหลด records เดิมของ "วันที่ที่เลือก" (ไม่ใช่วันที่อื่น)
       const { data: existing, error: e1 } = await supabase
         .from('records')
         .select('id, activity_id')
@@ -222,7 +233,7 @@ function OneDayContent() {
         .eq('record_date', recordDate);
       if (e1) throw new Error('โหลดข้อมูลเดิมไม่สำเร็จ: ' + e1.message);
 
-      // ขั้น 2: ลบเฉพาะรายการที่ "ไม่ได้ติ๊ก" (ตาม id — ไม่พึ่ง delete ทั้งวัน)
+      // ขั้น 2: ลบเฉพาะรายการที่ "ไม่ได้ติ๊ก"
       const toDelete = (existing || []).filter(r => !checkedActivities.has(r.activity_id));
       if (toDelete.length > 0) {
         const { error: e2 } = await supabase
@@ -232,12 +243,12 @@ function OneDayContent() {
         if (e2) throw new Error('ลบรายการเดิมไม่สำเร็จ: ' + e2.message);
       }
 
-      // ขั้น 3: upsert รายการที่ติ๊ก (มีอยู่ → update, ไม่มี → insert)
+      // ขั้น 3: upsert รายการที่ติ๊ก — ระบุ record_date = recordDate ตรงๆ
       const now = new Date().toISOString();
       const toSave = Array.from(checkedActivities).map(actId => ({
         user_id: patientId,
         activity_id: actId,
-        record_date: recordDate,
+        record_date: recordDate,   // ← วันที่ที่ผู้ใช้เลือก (18/20/23 ฯลฯ)
         is_completed: true,
         notes: null,
         created_at: now,
@@ -249,7 +260,7 @@ function OneDayContent() {
           .from('records')
           .upsert(toSave, { onConflict: 'user_id,activity_id,record_date' });
 
-        // ✅ fallback: ถ้า RLS ไม่อนุญาต update (upsert ล้ม) → ลบเฉพาะ activity ที่ติ๊ก แล้ว insert ใหม่
+        // fallback: ถ้า RLS ไม่อนุญาต update → delete เฉพาะ activity ที่ติ๊ก แล้ว insert ใหม่
         if (upErr) {
           console.warn('[OneDay] upsert failed, trying delete+insert fallback:', upErr.message);
           const { error: dErr } = await supabase
@@ -268,6 +279,8 @@ function OneDayContent() {
       }
 
       await loadData();
+      // ✅ v5: ยืน selectedDate = วันที่เพิ่งบันทึก (ไม่เด้งไป 23)
+      setSelectedDate(recordDate);
       setShowRecordModal(false);
       setRecordDate('');
       setCheckedActivities(new Set());
