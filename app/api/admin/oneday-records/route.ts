@@ -1,14 +1,68 @@
 // app/api/admin/oneday-records/route.ts
+// ✅ GET: โหลด records ของ patient (ใช้ service role ข้าม RLS)
+// ✅ POST: บันทึกกิจกรรมย้อนหลัง (delete + insert)
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 
+// ============================================================
+// ✅ GET — โหลด records ของ patient (ข้าม RLS)
+// ============================================================
+export async function GET(req: NextRequest) {
+  const logs: string[] = [];
+  try {
+    const { searchParams } = new URL(req.url);
+    const patientId = searchParams.get('patientId');
+    const startDate = searchParams.get('startDate');
+    const userId = searchParams.get('userId');
+
+    logs.push(`[API GET] patientId=${patientId}, startDate=${startDate}, userId=${userId}`);
+
+    if (!patientId || !startDate || !userId) {
+      return NextResponse.json({ success: false, error: 'ข้อมูลไม่ครบ', logs }, { status: 400 });
+    }
+
+    // Verify caller เป็น staff
+    const { data: caller, error: callerErr } = await supabaseAdmin
+      .from('users')
+      .select('id, role')
+      .eq('id', userId)
+      .maybeSingle();
+    if (callerErr || !caller || !['admin', 'doctor', 'helper', 'osm'].includes(caller.role)) {
+      return NextResponse.json({ success: false, error: 'ไม่มีสิทธิ์', logs }, { status: 403 });
+    }
+
+    // Query records (service role ข้าม RLS)
+    const { data: records, error: recErr } = await supabaseAdmin
+      .from('records')
+      .select('id, activity_id, record_date, is_completed, notes')
+      .eq('user_id', patientId)
+      .gte('record_date', startDate)
+      .order('record_date', { ascending: false });
+
+    if (recErr) {
+      logs.push(`[API GET] ❌ query error: ${recErr.message}`);
+      return NextResponse.json({ success: false, error: recErr.message, logs }, { status: 500 });
+    }
+
+    logs.push(`[API GET] ✅ ได้ ${records?.length ?? 0} records`);
+    return NextResponse.json({ success: true, records: records || [], logs });
+  } catch (e: any) {
+    logs.push(`[API GET] ❌ exception: ${e?.message || String(e)}`);
+    return NextResponse.json({ success: false, error: e?.message || 'เกิดข้อผิดพลาด', logs }, { status: 500 });
+  }
+}
+
+// ============================================================
+// ✅ POST — บันทึกกิจกรรมย้อนหลัง (delete + insert)
+// ============================================================
 export async function POST(req: NextRequest) {
   const logs: string[] = [];
   try {
-    const { patientId, recordDate, activityIds, userId } = await req.json();
-    logs.push(`[API] รับ request: patientId=${patientId}, date=${recordDate}, activities=${activityIds?.length ?? 0}`);
+    const body = await req.json();
+    const { patientId, recordDate, activityIds, userId } = body;
 
-    // 1. Validate
+    logs.push(`[API POST] patientId=${patientId}, date=${recordDate}, activities=${activityIds?.length ?? 0}`);
+
     if (!patientId || !recordDate || !Array.isArray(activityIds) || !userId) {
       return NextResponse.json({ success: false, error: 'ข้อมูลไม่ครบถ้วน', logs }, { status: 400 });
     }
@@ -16,30 +70,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'รูปแบบวันที่ไม่ถูกต้อง', logs }, { status: 400 });
     }
 
-    // 2. Verify caller เป็น staff
-    logs.push('[API] ขั้น 1: verify caller...');
+    // Verify caller
     const { data: caller, error: callerErr } = await supabaseAdmin
       .from('users').select('id, role').eq('id', userId).maybeSingle();
-    if (callerErr || !caller || !['admin','doctor','helper','osm'].includes(caller.role)) {
-      logs.push(`[API] ❌ caller ไม่ผ่าน: ${JSON.stringify(caller)}`);
+    if (callerErr || !caller || !['admin', 'doctor', 'helper', 'osm'].includes(caller.role)) {
       return NextResponse.json({ success: false, error: 'ไม่มีสิทธิ์', logs }, { status: 403 });
     }
-    logs.push(`[API] ✅ caller ผ่าน: role=${caller.role}`);
 
-    // 3. Delete records เดิมของวันนั้น (service role → ข้าม RLS)
-    logs.push(`[API] ขั้น 2: delete records ของวันที่ ${recordDate}...`);
-    const { error: delErr, count: delCount } = await supabaseAdmin
-      .from('records').delete({ count: 'exact' })
+    // Delete records เดิมของวันนั้น
+    const { error: delErr } = await supabaseAdmin
+      .from('records').delete()
       .eq('user_id', patientId).eq('record_date', recordDate);
     if (delErr) {
-      logs.push(`[API] ❌ delete error: ${delErr.message}`);
       return NextResponse.json({ success: false, error: 'ลบข้อมูลเดิมไม่สำเร็จ: ' + delErr.message, logs }, { status: 500 });
     }
-    logs.push(`[API] ✅ delete สำเร็จ: ลบ ${delCount ?? 0} แถว`);
+    logs.push('[API POST] ✅ delete สำเร็จ');
 
-    // 4. Insert records ใหม่
+    // Insert records ใหม่
     if (activityIds.length > 0) {
-      logs.push(`[API] ขั้น 3: insert ${activityIds.length} records...`);
       const now = new Date().toISOString();
       const newRecords = activityIds.map((actId: string) => ({
         user_id: patientId,
@@ -50,21 +98,16 @@ export async function POST(req: NextRequest) {
         created_at: now,
         updated_at: now,
       }));
-      const { data: inserted, error: insErr } = await supabaseAdmin
-        .from('records').insert(newRecords).select();
+      const { error: insErr } = await supabaseAdmin.from('records').insert(newRecords);
       if (insErr) {
-        logs.push(`[API] ❌ insert error: ${insErr.message}`);
         return NextResponse.json({ success: false, error: 'บันทึกไม่สำเร็จ: ' + insErr.message, logs }, { status: 500 });
       }
-      logs.push(`[API] ✅ insert สำเร็จ: ${inserted?.length ?? 0} แถว`);
-    } else {
-      logs.push('[API] ขั้น 3: skip insert (ไม่มีกิจกรรมที่ติ๊ก)');
+      logs.push(`[API POST] ✅ insert ${activityIds.length} records`);
     }
 
-    logs.push('[API] ✅ เสร็จสิ้นทั้งหมด');
-    return NextResponse.json({ success: true, deleted: delCount ?? 0, inserted: activityIds.length, logs });
+    return NextResponse.json({ success: true, deleted: true, inserted: activityIds.length, logs });
   } catch (e: any) {
-    logs.push(`[API] ❌ exception: ${e?.message || String(e)}`);
+    logs.push(`[API POST] ❌ exception: ${e?.message || String(e)}`);
     return NextResponse.json({ success: false, error: e?.message || 'บันทึกไม่สำเร็จ', logs }, { status: 500 });
   }
 }
