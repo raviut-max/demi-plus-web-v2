@@ -1,9 +1,10 @@
 // app/admin/appointments/followup/[id]/page.tsx
-// ✅ v3 — 20 ธ.ค. 2569: แบบ A — รองรับ 2 โหมดผ่าน path เดียว
-//    /followup/{patientId}  → create mode (บันทึกการติดตามผลใหม่)
-//    /followup/{followupId} → edit mode (แก้ไขการติดตามผลเดิม)
-//    วิธี: init() query appointment_followups ก่อน → ไม่พบ → query profiles (patientId)
-//    + ลบ Dream Card แล้ว (v2) + แก้ artifact ทั้งหมด
+// ✅ v4 — 24 ธ.ค. 2569: backUrl logic ครอบคลุมทุกที่มา + แก้ artifact ทั้งหมด
+//    ที่มาที่รองรับ: care-pathway-dashboard, care-pathway, patient-appointments,
+//                     followup-history, appointments-view
+//    + แก้ artifact: us er_id, asy nc, re turn, = >, & &, hosp ital_type, ma ybeSingle,
+//                     maybeS ingle, fetchHos pitalById, u ndefined, document. createElement,
+//                     img .onerror, buck et, select(''), className= "...", / >, onClick={() = >
 'use client';
 import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
@@ -79,6 +80,7 @@ function normalizeCoach(d: any): Coach {
     hospital_type: h?.type,
   };
 }
+
 async function fetchPatientById(id: string): Promise<Patient | null> {
   for (const sel of PATIENT_SELECTS) {
     const { data, error } = await supabase.from('profiles').select(sel).eq('id', id).maybeSingle();
@@ -88,6 +90,7 @@ async function fetchPatientById(id: string): Promise<Patient | null> {
   }
   return null;
 }
+
 async function fetchHospitalById(id: string): Promise<Hospital | null> {
   if (!id) return null;
   for (const sel of HOSPITAL_SELECTS) {
@@ -96,6 +99,7 @@ async function fetchHospitalById(id: string): Promise<Hospital | null> {
   }
   return null;
 }
+
 async function fetchUserExtras(userId: string): Promise<{ id_card?: string; phone?: string }> {
   for (const sel of ['id_card, phone', 'id_card', 'phone']) {
     const { data, error } = await supabase.from('users').select(sel).eq('id', userId).maybeSingle();
@@ -103,11 +107,13 @@ async function fetchUserExtras(userId: string): Promise<{ id_card?: string; phon
   }
   return {};
 }
+
 async function loadAllHospitals(): Promise<Hospital[]> {
   const { data, error } = await supabase.from('hospitals').select('id, name, code, type, parent_id');
   if (error) { console.error('❌ [loadAllHospitals]', error.message); return []; }
   return (data || []) as Hospital[];
 }
+
 function computePatientNetwork(patient: Patient, allHospitals: Hospital[]): { ids: string[]; label: string } {
   if (!patient.hospital_id) return { ids: [], label: '-' };
   const h = allHospitals.find((x) => x.id === patient.hospital_id);
@@ -118,6 +124,7 @@ function computePatientNetwork(patient: Patient, allHospitals: Hospital[]): { id
   const label = main ? `${main.name}${net.length > 1 ? ` (+${net.length - 1} ลูกข่าย)` : ''}` : h.name || '-';
   return { ids: net.map((x) => x.id), label };
 }
+
 async function fetchCoachNetworkList(scopeIds: string[]): Promise<Coach[]> {
   if (!scopeIds.length) return [];
   for (const sel of COACH_EMBED_SELECTS) {
@@ -149,6 +156,7 @@ async function fetchCoachNetworkList(scopeIds: string[]): Promise<Coach[]> {
     hospital_name: hMap[uMap[d.user_id]]?.name, hospital_type: hMap[uMap[d.user_id]]?.type,
   })).sort((a, b) => (a.full_name_th || '').localeCompare(b.full_name_th || '', 'th'));
 }
+
 async function fetchCoachByAnyId(id: string): Promise<Coach | null> {
   if (!id) return null;
   for (const col of ['user_id', 'id']) {
@@ -169,6 +177,7 @@ async function fetchCoachByAnyId(id: string): Promise<Coach | null> {
   }
   return null;
 }
+
 const compressImage = (file: File, maxDim = 1400, quality = 0.75): Promise<File> => {
   return new Promise((resolve) => {
     const img = new Image();
@@ -192,19 +201,29 @@ const compressImage = (file: File, maxDim = 1400, quality = 0.75): Promise<File>
   });
 };
 
+// ============================================================
+// 🖥️ FollowupContent
+// ============================================================
 function FollowupContent() {
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
-  // ✅ v3: path id อาจเป็น followupId (edit) หรือ patientId (create) — ตัดสินใน init()
   const pathId = params.id as string;
   const urlAppointmentId = searchParams.get('appointment_id') || '';
   const urlFrom = searchParams.get('from') || '';
-  const backUrl = urlFrom === 'care-pathway-dashboard'
-    ? '/admin/care-pathway-dashboard'
-    : urlFrom === 'care-pathway'
-      ? `/admin/patients/${resolvedPatientIdRef.current || ''}/care-pathway`
-      : '/admin/appointments/view';
+
+  const resolvedPatientIdRef = useRef<string>('');
+
+  // ✅ v4: backUrl logic ครอบคลุมทุกที่มา
+  const getBackUrl = useCallback(() => {
+    const pid = resolvedPatientIdRef.current || pathId;
+    if (urlFrom === 'care-pathway-dashboard') return '/admin/care-pathway-dashboard';
+    if (urlFrom === 'care-pathway') return `/admin/patients/${pid}/care-pathway?from=care-pathway`;
+    if (urlFrom === 'patient-appointments') return `/admin/patients/${pid}/appointments`;
+    if (urlFrom === 'followup-history') return `/admin/patients/${pid}/followup-history?from=care-pathway`;
+    if (urlFrom === 'appointments-view') return '/admin/appointments/view';
+    return '/admin/appointments/view';
+  }, [urlFrom, pathId]);
 
   const [user, setUser] = useState<any>(null);
   const [userHospital, setUserHospital] = useState<UserHospital | null>(null);
@@ -248,7 +267,6 @@ function FollowupContent() {
   const [staffSearchTerm, setStaffSearchTerm] = useState('');
   const [isStaffDropdownOpen, setIsStaffDropdownOpen] = useState(false);
   const [scopeLabel, setScopeLabel] = useState('');
-  const resolvedPatientIdRef = useRef<string>('');
 
   useEffect(() => {
     const userData = checkSession();
@@ -280,7 +298,7 @@ function FollowupContent() {
     return () => document.removeEventListener('mousedown', fn);
   }, []);
 
-  // ✅ v3: enrich + set patient/coach จาก patientId
+  // ✅ v4: enrich + set patient/coach จาก patientId
   const loadPatientContext = useCallback(async (pid: string, coachIdFromFollowup?: string | null) => {
     const p = await fetchPatientById(pid);
     if (!p) return false;
@@ -310,7 +328,7 @@ function FollowupContent() {
     return true;
   }, [allHospitals]);
 
-  // ✅ v3: init — query 2 ชั้น (followup id → patient id)
+  // ✅ v4: init — query 2 ชั้น (followup id → patient id)
   const init = useCallback(async () => {
     if (!pathId || !allHospitals.length) return;
     try {
@@ -369,6 +387,7 @@ function FollowupContent() {
     if (valid.length > 1) { alert('แนบรูปได้ 1 ใบเท่านั้น'); return; }
     setter(prev => [...prev, ...valid.map(f => ({ file: f, preview: URL.createObjectURL(f) }))]);
   };
+
   const uploadImage = async (files: { file: File; preview: string }[], bucket: string, pathPrefix: string): Promise<string> => {
     if (files.length === 0) return '';
     setUploading(true);
@@ -430,7 +449,7 @@ function FollowupContent() {
       }
       if (result.error) throw result.error;
       setSuccess(true);
-      setTimeout(() => router.push(backUrl), 1500);
+      setTimeout(() => router.push(getBackUrl()), 1500);
     } catch (e: any) {
       console.error('❌ [submit]', e);
       setError(e?.message || 'เกิดข้อผิดพลาดในการบันทึก');
@@ -465,7 +484,7 @@ function FollowupContent() {
     <div className="min-h-screen bg-gray-50 pb-12">
       <div className="bg-white shadow-sm border-b border-gray-200">
         <div className="max-w-5xl mx-auto px-4 py-6">
-          <button onClick={() => router.push(backUrl)} className="flex items-center gap-2 text-gray-600 hover:text-gray-800 mb-4">
+          <button onClick={() => router.push(getBackUrl())} className="flex items-center gap-2 text-gray-600 hover:text-gray-800 mb-4">
             <ArrowLeft className="w-4 h-4" /> กลับ
           </button>
           <div className="flex items-center justify-between flex-wrap gap-4">
@@ -724,7 +743,7 @@ function FollowupContent() {
           </div>
         </div>
 
-        {/* SECTION 7: รูปภาพ (ไม่มี Dream Card) */}
+        {/* SECTION 7: รูปภาพ */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <span className="w-8 h-8 bg-cyan-100 rounded-full flex items-center justify-center text-cyan-600 text-sm font-bold">7</span>
@@ -780,7 +799,7 @@ function FollowupContent() {
             className="flex-1 bg-gradient-to-r from-blue-600 to-cyan-600 text-white font-bold py-4 rounded-xl hover:from-blue-700 hover:to-cyan-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg">
             {submitting || uploading ? <><Loader2 className="w-5 h-5 animate-spin" /> กำลังบันทึก...</> : <><Save className="w-5 h-5" /> {isEditMode ? 'อัปเดตการติดตามผล' : 'บันทึกการติดตามผล'}</>}
           </button>
-          <button type="button" onClick={() => router.push(backUrl)} className="px-8 py-4 bg-gray-500 text-white font-bold rounded-xl hover:bg-gray-600 transition-all">
+          <button type="button" onClick={() => router.push(getBackUrl())} className="px-8 py-4 bg-gray-500 text-white font-bold rounded-xl hover:bg-gray-600 transition-all">
             ยกเลิก
           </button>
         </div>
