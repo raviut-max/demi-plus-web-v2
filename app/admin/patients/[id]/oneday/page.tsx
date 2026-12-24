@@ -1,9 +1,8 @@
 // app/admin/patients/[id]/oneday/page.tsx
-// ✅ v6 — 24 ธ.ค. 2569: แก้ปัญหา "บันทึกแล้วแต่ UI ไม่เปลี่ยน"
-//    - เปลี่ยนจาก reload ทั้งหมด → query เฉพาะวันที่ + merge state โดยตรง
-//    - Bypass Supabase cache
-//    - เพิ่ม alert ยืนยันหลังบันทึกสำเร็จ
-//    - คงฟีเจอร์ v5: ปุ่ม ✏️ บันทึก 7 วัน, modal ติ๊ก, pre-check, ยืนวันที่
+// ✅ v7 — 24 ธ.ค. 2569: แก้บั๊ก "ติ๊กทุกช่อง" + "ข้อมูลไม่ตรงวัน"
+//    - หลังบันทึก: reload ข้อมูลทั้งหมดจาก DB (ไม่ merge state)
+//    - ยืน selectedDate = recordDate ก่อน reload → UI แสดงวันที่ที่บันทึก + ข้อมูลสด
+//    - ใช้ initialDateDoneRef → loadData() ไม่บังคับเปลี่ยน selectedDate หลัง initial
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -67,7 +66,7 @@ function OneDayContent() {
   const [errorDetail, setErrorDetail] = useState('');
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
-  // ✅ v5: ref — set selectedDate เฉพาะครั้งแรกครั้งเดียว
+  // ✅ v7: ref — ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว
   const initialDateDoneRef = useRef(false);
 
   // Modal บันทึก
@@ -86,12 +85,13 @@ function OneDayContent() {
   }, [router]);
 
   // ============================================================
-  // 📥 loadData — โหลดข้อมูลทั้งหมด (เรียกครั้งเดียวตอน mount)
+  // 📥 loadData — โหลดข้อมูลทั้งหมดจาก DB (เรียกเมื่อต้องการ refresh)
   // ============================================================
   const loadData = useCallback(async () => {
     if (!user || !patientId) return;
     setLoading(true);
     try {
+      // 1. โหลดข้อมูลผู้รับบริการ
       const { data: prof, error: e1 } = await supabase
         .from('profiles')
         .select('*')
@@ -113,6 +113,7 @@ function OneDayContent() {
       }
       setPatient(prof);
 
+      // 2. โหลดกิจกรรมตามระดับความพร้อม
       const pamLevel = prof.pam_level || 'L2';
       const { data: actsData, error: e2 } = await supabase
         .from('activities')
@@ -123,6 +124,7 @@ function OneDayContent() {
       if (e2) console.warn('[OneDay] activities error:', e2.message);
       setActivities(actsData || []);
 
+      // 3. โหลด records ย้อนหลัง 14 วัน (ข้อมูลสดจาก DB)
       const startDate = new Date();
       startDate.setDate(startDate.getDate() - 14);
       const { data: recData, error: e3 } = await supabase
@@ -134,7 +136,8 @@ function OneDayContent() {
       if (e3) console.warn('[OneDay] records error:', e3.message);
       setRecords(recData || []);
 
-      // ✅ v5: ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว
+      // ✅ v7: ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว
+      //    (หลังบันทึก → loadData() จะไม่เปลี่ยน selectedDate)
       if (!initialDateDoneRef.current) {
         if (recData && recData.length > 0) {
           setSelectedDate(recData[0].record_date);
@@ -203,7 +206,7 @@ function OneDayContent() {
   // ============================================================
   const openRecordModal = (dateStr: string) => {
     setRecordDate(dateStr);
-    // ✅ v5: ยืน selectedDate ตามวันที่ที่จะบันทึก
+    // ✅ v7: ยืน selectedDate ตามวันที่ที่จะบันทึก
     setSelectedDate(dateStr);
     const dayRecords = records.filter(r => r.record_date === dateStr && r.is_completed);
     const checked = new Set(dayRecords.map(r => r.activity_id));
@@ -221,14 +224,14 @@ function OneDayContent() {
   };
 
   // ============================================================
-  // ✅ v6: handleSaveRecord — query เฉพาะวันที่ + merge state โดยตรง
-  //    แก้ปัญหา "บันทึกแล้วแต่ UI ไม่เปลี่ยน"
+  // ✅ v7: handleSaveRecord — reload ข้อมูลทั้งหมดจาก DB หลังบันทึก
+  //    แก้บั๊ก "ติ๊กทุกช่อง" + "ข้อมูลไม่ตรงวัน"
   // ============================================================
   const handleSaveRecord = async () => {
     if (!recordDate) return;
     setSavingRecord(true);
     try {
-      // ขั้น 1: โหลด records เดิมของ "วันที่ที่เลือก"
+      // ขั้น 1: โหลด records เดิมของวันที่ที่เลือก
       const { data: existing, error: e1 } = await supabase
         .from('records')
         .select('id, activity_id')
@@ -281,35 +284,17 @@ function OneDayContent() {
         }
       }
 
-      // ✅ v6: query records ของวันที่เพิ่งบันทึกมาใหม่โดยตรง (bypass cache)
-      const { data: freshRecords, error: eFresh } = await supabase
-        .from('records')
-        .select('id, activity_id, record_date, is_completed, notes')
-        .eq('user_id', patientId)
-        .eq('record_date', recordDate);
-      
-      if (eFresh) {
-        console.warn('[OneDay] fresh query failed:', eFresh.message);
-        // fallback: reload ทั้งหมด
-        await loadData();
-      } else {
-        // ✅ v6: merge เข้า records state โดยตรง (ไม่ต้อง reload ทั้งหมด)
-        setRecords(prev => {
-          // ลบ records เก่าของวันนั้น
-          const withoutDate = prev.filter(r => r.record_date !== recordDate);
-          // เพิ่ม records ใหม่
-          return [...withoutDate, ...(freshRecords || [])];
-        });
-      }
-
-      // ✅ v6: ยืน selectedDate = วันที่เพิ่งบันทึก
+      // ✅ v7: ยืนวันที่ที่บันทึกก่อน reload → UI จะแสดงวันที่ที่บันทึก
       setSelectedDate(recordDate);
-      
+
+      // ✅ v7: reload ข้อมูลทั้งหมดจาก DB (ไม่ merge state)
+      await loadData();
+
       setShowRecordModal(false);
       setRecordDate('');
       setCheckedActivities(new Set());
 
-      // ✅ v6: แสดง confirmation ชัดเจน
+      // ✅ v7: แสดง confirmation
       alert(`✅ บันทึกกิจกรรมวันที่ ${formatThaiDate(recordDate)} สำเร็จ!\n\nจำนวน: ${checkedActivities.size} รายการ`);
     } catch (e: any) {
       console.error('❌ [saveRecord]', e);
