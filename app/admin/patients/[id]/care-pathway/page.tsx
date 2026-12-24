@@ -1,6 +1,8 @@
 // app/admin/patients/[id]/care-pathway/page.tsx
-// ✅ v9 — 24 ธ.ค. 2569: ขั้น 6 actionUrl เพิ่ม ?patient_id=${p}
-//    + แก้ artifact ทั้งหมด (UserC heck, = >, & &, first_nam e, defau lt, fuct ion, s elect, d ata)
+// ✅ v10 — 24 ธ.ค. 2569: ข้อ 5 เปลี่ยนปุ่ม → "สรุปชีวิตในสัปดาห์" + logic คืบหน้าใหม่
+//    - ข้อ 5 actionLabel: "ดูสรุปชีวิตในสัปดาห์" → URL: /weekly-summary
+//    - ข้อ 5 historyLabel: "ดูย้อนหลังรายวัน" → URL: /oneday
+//    - Logic ขั้น 5: คืบหน้าเมื่อมี records ใน 7 วันล่าสุดอย่างน้อย 1 วัน
 'use client';
 import { useEffect, useState, useCallback, Suspense } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -23,7 +25,7 @@ const formatThaiDate = (d: string | null | undefined) => {
 };
 
 // ============================================================
-// 🎨 Helpers — ระดับความพร้อม
+// 🎨 Helpers — ระดับความพร้อม (ตามเอกสาร)
 // ============================================================
 const readinessBadgeClass = (level?: string | null) => {
   switch (level) {
@@ -78,7 +80,7 @@ interface CareStage {
 }
 
 // ============================================================
-// 🗺️ STAGE_META — ✅ v9: ขั้น 6 เพิ่ม ?patient_id=${p}
+// 🗺️ STAGE_META — ✅ v10: ข้อ 5 เปลี่ยนปุ่ม → สรุปชีวิตในสัปดาห์
 // ============================================================
 const STAGE_META = [
   {
@@ -117,13 +119,14 @@ const STAGE_META = [
     historyLabel: 'ดูประวัติเป้าหมาย',
     historyUrl: (p: string) => `/admin/patients/${p}/goals?from=care-pathway`,
   },
+  // ✅ v10: ข้อ 5 เปลี่ยนปุ่ม → สรุปชีวิตในสัปดาห์
   {
     id: 'oneday', no: 5, title: 'ชีวิต 1 วันของฉัน',
     description: 'สรุปกิจวัตรรายวันที่ผู้รับบริการบันทึก แยกตามระดับความพร้อม (ระดับ 2/3 หรือ 4)',
     icon: Activity,
-    actionLabel: 'ดูสรุปชีวิต 1 วัน',
-    actionUrl: (p: string) => `/admin/patients/${p}/oneday?from=care-pathway`,
-    historyLabel: 'ดูย้อนหลัง',
+    actionLabel: 'ดูสรุปชีวิตในสัปดาห์',
+    actionUrl: (p: string) => `/admin/patients/${p}/weekly-summary?from=care-pathway`,
+    historyLabel: 'ดูย้อนหลังรายวัน',
     historyUrl: (p: string) => `/admin/patients/${p}/oneday?from=care-pathway`,
   },
   {
@@ -131,7 +134,6 @@ const STAGE_META = [
     description: 'การตามผลต่อเนื่อง — บันทึกน้ำหนัก ความดัน น้ำตาล ความมั่นใจ และแผนปฏิบัติ',
     icon: FileText,
     actionLabel: 'บันทึกการติดตามผล',
-    // ✅ v9: เพิ่ม ?patient_id=${p} เพื่อให้หน้า followup รู้ว่าเป็น create mode
     actionUrl: (p: string) => `/admin/appointments/followup/${p}?patient_id=${p}&from=care-pathway`,
     historyLabel: 'ดูประวัติการติดตามผล',
     historyUrl: (p: string) => `/admin/patients/${p}/followup-history?from=care-pathway`,
@@ -144,7 +146,7 @@ const STATUS_UI: Record<StageStatus, { label: string; badge: string; circle: str
 };
 
 // ============================================================
-// 🏗️ buildStages
+// 🏗️ buildStages — ✅ v10: Logic ขั้น 5 ใหม่
 // ============================================================
 function buildStages(
   screenings: any[],
@@ -154,6 +156,21 @@ function buildStages(
   followups: any[]
 ): CareStage[] {
   const uniqueDays = new Set(records.map(r => (r.record_date || '').slice(0, 10)).filter(Boolean)).size;
+  
+  // ✅ v10: คำนวณวันที่ 7 วันล่าสุด
+  const today = new Date();
+  const sevenDaysAgo = new Date(today);
+  sevenDaysAgo.setDate(today.getDate() - 7);
+  const sevenDaysAgoStr = sevenDaysAgo.toISOString().split('T')[0];
+  
+  // ✅ v10: นับวันที่มี records ใน 7 วันล่าสุด
+  const recentDays = new Set(
+    records
+      .filter(r => r.record_date >= sevenDaysAgoStr)
+      .map(r => (r.record_date || '').slice(0, 10))
+      .filter(Boolean)
+  ).size;
+
   const eventsByStage: Record<string, PathEvent[]> = {
     self: screenings.map((s, i) => ({
       key: `scr-${s.id ?? i}`,
@@ -242,12 +259,13 @@ function buildStages(
       };
     }),
   };
+  
   const doneFlags = [
     screenings.length > 0,
     dreams.some(d => d.status === 'active'),
     uniqueDays > 0,
     goals.length > 0,
-    records.length > 0,
+    recentDays > 0,  // ✅ v10: ขั้น 5 คืบหน้าเมื่อมี records ใน 7 วันล่าสุด
     followups.length > 0,
   ];
   const firstIncomplete = doneFlags.indexOf(false);
@@ -645,10 +663,8 @@ export default function CarePathwayPage() {
   return (
     <Suspense fallback={
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="text-center">
-          <Loader2 className="w-12 h-12 animate-spin text-blue-500 mx-auto mb-4" />
-          <p className="text-gray-600">กำลังโหลด...</p>
-        </div>
+        <Loader2 className="w-12 h-12 animate-spin text-blue-500 mx-auto mb-4" />
+        <p className="text-gray-600">กำลังโหลด...</p>
       </div>
     }>
       <CarePathwayContent />
