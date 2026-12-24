@@ -1,15 +1,16 @@
 // app/admin/patients/[id]/weekly-summary/page.tsx
-// ✅ v2 — 24 ธ.ค. 2569: แสดงทุกสัปดาห์ที่มีข้อมูล (ไม่จำกัด 4 สัปดาห์)
-//    - คำนวณสัปดาห์ทั้งหมดจากวันแรกที่มี records ถึงปัจจุบัน
-//    - แสดงเรียงจากสัปดาห์ล่าสุด → เก่าสุด
-//    - มีกราฟแท่ง + ตารางรายละเอียด
+// ✅ v3 — 24 ธ.ค. 2569: โหลด records ผ่าน API route (service role ข้าม RLS)
+//    - จัดกลุ่มเป็น "สัปดาห์" ตามปฏิทิน: อาทิตย์–เสาร์ (ถ้าสัปดาห์แรกคล่อม แสดงช่วงจริง)
+//    - แสดงทุกสัปดาห์ตั้งแต่สัปดาห์แรกที่มีบันทึกถึงปัจจุบัน (รวมสัปดาห์ว่าง = 0)
+//    - เรียงเก่าสุด → ล่าสุด พร้อมช่วงวันที่ชัดเจน + รายชื่อกิจกรรมที่ทำสำเร็จ
 'use client';
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { supabase } from '@/lib/supabase/client';
 import { checkSession, isSuperAdmin, getAccessibleHospitalIds } from '@/lib/supabase/queries';
+import { supabase } from '@/lib/supabase/client';
 import {
-  ArrowLeft, Loader2, AlertCircle, Calendar, TrendingUp, CheckCircle2
+  ArrowLeft, Loader2, AlertCircle, Calendar, TrendingUp, CheckCircle2,
+  Utensils, Dumbbell, Activity, Moon
 } from 'lucide-react';
 
 // ============================================================
@@ -20,37 +21,33 @@ const formatThaiDate = (d: string | null | undefined) => {
   const date = new Date(d);
   if (isNaN(date.getTime())) return '-';
   const m = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
-  const days = ['อา.','จ.','อ.','พ.','พฤ.','ศ.','ส.'];
-  return `${days[date.getDay()]} ${date.getDate()} ${m[date.getMonth()]} ${date.getFullYear() + 543}`;
+  return `${date.getDate()} ${m[date.getMonth()]} ${date.getFullYear() + 543}`;
 };
 
-const getWeekNumber = (dateStr: string) => {
-  const date = new Date(dateStr);
-  const startOfYear = new Date(date.getFullYear(), 0, 1);
-  const diff = date.getTime() - startOfYear.getTime();
-  const oneWeek = 1000 * 60 * 60 * 24 * 7;
-  return Math.ceil((diff / oneWeek) + 1);
+const addDays = (dateStr: string, n: number) => {
+  const d = new Date(dateStr);
+  d.setDate(d.getDate() + n);
+  return d.toISOString().split('T')[0];
 };
 
-const getWeekRange = (weekNum: number, year: number) => {
-  const jan1 = new Date(year, 0, 1);
-  const daysOffset = (weekNum - 1) * 7;
-  const start = new Date(jan1);
-  start.setDate(jan1.getDate() + daysOffset - jan1.getDay());
-  const end = new Date(start);
-  end.setDate(start.getDate() + 6);
-  return { start: start.toISOString().split('T')[0], end: end.toISOString().split('T')[0] };
+// สัปดาห์เริ่ม "อาทิตย์" (getDay()=0) → คืนวันอาทิตย์ของสัปดาห์นั้น
+const getWeekStart = (dateStr: string) => {
+  const d = new Date(dateStr);
+  return addDays(dateStr, -d.getDay());
+};
+
+const CATEGORY_ICON: Record<string, any> = {
+  food: Utensils, exercise: Dumbbell, measurement: Activity, rest: Moon,
 };
 
 interface WeeklyStats {
-  week: number;
-  year: number;
-  startDate: string;
-  endDate: string;
+  weekStart: string;
+  weekEnd: string;
   daysRecorded: number;
   totalActivities: number;
   completedActivities: number;
   successRate: number;
+  doneActivityNames: string[];
 }
 
 // ============================================================
@@ -84,12 +81,9 @@ function WeeklySummaryContent() {
     if (!user || !patientId) return;
     setLoading(true);
     try {
-      // 1. โหลดข้อมูลผู้รับบริการ
+      // 1. ผู้รับบริการ
       const { data: prof, error: e1 } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', patientId)
-        .maybeSingle();
+        .from('profiles').select('*').eq('id', patientId).maybeSingle();
       if (e1) throw new Error('profiles: ' + e1.message);
       if (!prof) {
         setErrorDetail(`ไม่พบผู้รับบริการ id: ${patientId}`);
@@ -106,7 +100,7 @@ function WeeklySummaryContent() {
       }
       setPatient(prof);
 
-      // 2. โหลด activities
+      // 2. กิจกรรม (สำหรับ map id → ชื่อ)
       const pamLevel = prof.pam_level || 'L2';
       const { data: actsData } = await supabase
         .from('activities')
@@ -115,18 +109,21 @@ function WeeklySummaryContent() {
         .eq('is_active', true);
       setActivities(actsData || []);
 
-      // 3. ✅ v2: โหลด records ทั้งหมด (ไม่จำกัด 28 วัน)
-      const { data: recData } = await supabase
-        .from('records')
-        .select('id, activity_id, record_date, is_completed, notes')
-        .eq('user_id', patientId)
-        .order('record_date', { ascending: false });
-      setRecords(recData || []);
+      // 3. ✅ v3: โหลด records 365 วันผ่าน API route (ข้าม RLS)
+      const startDate = addDays(new Date().toISOString().split('T')[0], -365);
+      const res = await fetch(
+        `/api/admin/oneday-records?patientId=${patientId}&startDate=${startDate}&userId=${user.id}`
+      );
+      const data = await res.json();
+      console.log('📥 [weekly] API records:', data.records?.length ?? 0, 'แถว');
 
-      // 4. ✅ v2: คำนวณสถิติทุกสัปดาห์ที่มีข้อมูล
-      const stats = calculateAllWeeklyStats(recData || [], actsData || []);
-      setWeeklyStats(stats);
-
+      if (!res.ok || !data.success) {
+        setErrorDetail('โหลดข้อมูลไม่สำเร็จ: ' + (data.error || ''));
+        setRecords([]);
+      } else {
+        setRecords(data.records || []);
+        setWeeklyStats(calculateWeekly(data.records || [], actsData || []));
+      }
       setErrorDetail('');
     } catch (e: any) {
       console.error('❌ [WeeklySummary]', e);
@@ -138,60 +135,45 @@ function WeeklySummaryContent() {
 
   useEffect(() => { loadData(); }, [loadData]);
 
-  // ✅ v2: คำนวณทุกสัปดาห์ที่มีข้อมูล (ไม่จำกัด 4 สัปดาห์)
-  const calculateAllWeeklyStats = (records: any[], activities: any[]): WeeklyStats[] => {
-    if (records.length === 0) return [];
+  // ============================================================
+  // 📊 จัดกลุ่มเป็นสัปดาห์ (อาทิตย์–เสาร์) เก่าสุด → ล่าสุด
+  // ============================================================
+  const calculateWeekly = (recs: any[], acts: any[]): WeeklyStats[] => {
+    if (recs.length === 0) return [];
 
-    // หาวันแรกและวันสุดท้ายที่มี records
-    const dates = records.map(r => r.record_date);
-    const oldestDate = dates.reduce((min: string, d: string) => d < min ? d : min, dates[0]);
-    const newestDate = dates.reduce((max: string, d: string) => d > max ? d : max, dates[0]);
+    const actNameMap: Record<string, string> = {};
+    acts.forEach(a => { actNameMap[a.id] = a.activity_name_th; });
 
-    const oldestWeek = getWeekNumber(oldestDate, new Date(oldestDate).getFullYear());
-    const oldestYear = new Date(oldestDate).getFullYear();
-    const newestWeek = getWeekNumber(newestDate, new Date(newestDate).getFullYear());
-    const newestYear = new Date(newestDate).getFullYear();
+    const dates = recs.map(r => r.record_date).filter(Boolean);
+    const oldest = dates.reduce((min, d) => (d < min ? d : min), dates[0]);
+    const today = new Date().toISOString().split('T')[0];
 
     const stats: WeeklyStats[] = [];
+    let weekStart = getWeekStart(oldest);
+    let idx = 1;
 
-    // วนทุกสัปดาห์จาก oldest ถึง newest
-    let currentWeek = oldestWeek;
-    let currentYear = oldestYear;
-
-    while (currentYear < newestYear || (currentYear === newestYear && currentWeek <= newestWeek)) {
-      const { start, end } = getWeekRange(currentWeek, currentYear);
-
-      const weekRecords = records.filter(r => {
-        const date = r.record_date;
-        return date >= start && date <= end;
-      });
-
+    while (weekStart <= today) {
+      const weekEnd = addDays(weekStart, 6);
+      const weekRecords = recs.filter(r => r.record_date >= weekStart && r.record_date <= weekEnd);
       const uniqueDays = new Set(weekRecords.map(r => r.record_date)).size;
-      const totalActivities = weekRecords.length;
-      const completedActivities = weekRecords.filter(r => r.is_completed).length;
-      const successRate = totalActivities > 0 ? Math.round((completedActivities / totalActivities) * 100) : 0;
+      const completed = weekRecords.filter(r => r.is_completed);
+      const total = weekRecords.length;
 
       stats.push({
-        week: currentWeek,
-        year: currentYear,
-        startDate: start,
-        endDate: end,
+        weekStart,
+        weekEnd,
         daysRecorded: uniqueDays,
-        totalActivities,
-        completedActivities,
-        successRate,
+        totalActivities: total,
+        completedActivities: completed.length,
+        successRate: total > 0 ? Math.round((completed.length / total) * 100) : 0,
+        doneActivityNames: [...new Set(completed.map(r => actNameMap[r.activity_id] || '-'))],
       });
 
-      // เลื่อนไปสัปดาห์ถัดไป
-      currentWeek++;
-      if (currentWeek > 52) {
-        currentWeek = 1;
-        currentYear++;
-      }
+      weekStart = addDays(weekStart, 7);
+      idx++;
     }
 
-    // เรียงจากสัปดาห์ล่าสุด → เก่าสุด
-    return stats.reverse();
+    return stats;
   };
 
   const handleBack = () => {
@@ -217,15 +199,16 @@ function WeeklySummaryContent() {
           <AlertCircle className="w-12 h-12 mx-auto mb-4 text-red-400" />
           <h2 className="text-lg font-bold text-gray-800 mb-2">เกิดข้อผิดพลาด</h2>
           <p className="text-sm text-red-600 mb-4">{errorDetail || 'ไม่พบข้อมูล'}</p>
-          <button onClick={handleBack} className="px-4 py-2 bg-blue-500 text-white rounded-lg">
-            กลับ
-          </button>
+          <button onClick={handleBack} className="px-4 py-2 bg-blue-500 text-white rounded-lg">กลับ</button>
         </div>
       </div>
     );
   }
 
-  const maxSuccessRate = Math.max(...weeklyStats.map(s => s.successRate), 100);
+  const totalDays = weeklyStats.reduce((s, w) => s + w.daysRecorded, 0);
+  const totalDone = weeklyStats.reduce((s, w) => s + w.completedActivities, 0);
+  const totalAll = weeklyStats.reduce((s, w) => s + w.totalActivities, 0);
+  const avgRate = totalAll > 0 ? Math.round((totalDone / totalAll) * 100) : 0;
 
   return (
     <div className="min-h-screen bg-gray-50 pb-16">
@@ -251,7 +234,7 @@ function WeeklySummaryContent() {
       </div>
 
       <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
-        {/* สรุปภาพรวม */}
+        {/* สรุปรวม */}
         <div className="bg-white rounded-xl shadow-sm border p-6">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <Calendar className="w-5 h-5 text-purple-600" />
@@ -264,140 +247,90 @@ function WeeklySummaryContent() {
             </div>
             <div className="bg-blue-50 rounded-lg p-4 border border-blue-200">
               <p className="text-xs text-blue-600 mb-1">วันที่บันทึกทั้งหมด</p>
-              <p className="text-2xl font-bold text-blue-800">
-                {weeklyStats.reduce((sum, s) => sum + s.daysRecorded, 0)} วัน
-              </p>
+              <p className="text-2xl font-bold text-blue-800">{totalDays} วัน</p>
             </div>
             <div className="bg-green-50 rounded-lg p-4 border border-green-200">
               <p className="text-xs text-green-600 mb-1">กิจกรรมที่ทำสำเร็จ</p>
-              <p className="text-2xl font-bold text-green-800">
-                {weeklyStats.reduce((sum, s) => sum + s.completedActivities, 0)} รายการ
-              </p>
+              <p className="text-2xl font-bold text-green-800">{totalDone} รายการ</p>
             </div>
             <div className="bg-orange-50 rounded-lg p-4 border border-orange-200">
               <p className="text-xs text-orange-600 mb-1">อัตราสำเร็จเฉลี่ย</p>
-              <p className="text-2xl font-bold text-orange-800">
-                {weeklyStats.length > 0
-                  ? Math.round(weeklyStats.reduce((sum, s) => sum + s.successRate, 0) / weeklyStats.length)
-                  : 0}%
-              </p>
+              <p className="text-2xl font-bold text-orange-800">{avgRate}%</p>
             </div>
           </div>
         </div>
 
-        {/* กราฟแท่งแสดงอัตราความสำเร็จรายสัปดาห์ */}
-        {weeklyStats.length > 0 && (
-          <div className="bg-white rounded-xl shadow-sm border p-6">
-            <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
-              <TrendingUp className="w-5 h-5 text-blue-600" />
-              แนวโน้มอัตราความสำเร็จ (ทุกสัปดาห์)
-            </h2>
-            <div className="space-y-4 max-h-96 overflow-y-auto">
-              {weeklyStats.map((stat) => (
-                <div key={`${stat.year}-W${stat.week}`} className="space-y-2">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="font-medium text-gray-700">
-                      สัปดาห์ {stat.week}/{stat.year}
-                    </span>
-                    <span className="text-gray-500">
-                      {formatThaiDate(stat.startDate)} - {formatThaiDate(stat.endDate)}
-                    </span>
-                    <span className={`font-bold ${
-                      stat.successRate >= 80 ? 'text-green-600' :
-                      stat.successRate >= 50 ? 'text-yellow-600' : 'text-red-600'
+        {/* ✅ การ์ดรายสัปดาห์ (เก่าสุด → ล่าสุด) */}
+        {weeklyStats.length > 0 ? (
+          <div className="space-y-4">
+            <h2 className="text-lg font-bold text-gray-800">พัฒนาการรายสัปดาห์ (สัปดาห์ = อา.–ส.)</h2>
+            {weeklyStats.map((stat, i) => {
+              const isCurrent = stat.weekEnd >= new Date().toISOString().split('T')[0];
+              return (
+                <div key={stat.weekStart} className={`bg-white rounded-xl shadow-sm border-2 p-5 ${
+                  stat.totalActivities > 0 ? 'border-purple-200' : 'border-gray-200 opacity-70'
+                }`}>
+                  <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+                    <div>
+                      <h3 className="font-bold text-gray-800">
+                        สัปดาห์ที่ {i + 1} {isCurrent && <span className="text-xs text-blue-600 font-normal">(สัปดาห์นี้)</span>}
+                      </h3>
+                      <p className="text-xs text-gray-500">
+                        📅 {formatThaiDate(stat.weekStart)} — {formatThaiDate(stat.weekEnd)}
+                      </p>
+                    </div>
+                    <span className={`px-3 py-1 rounded-full text-sm font-bold ${
+                      stat.successRate >= 80 ? 'bg-green-100 text-green-700' :
+                      stat.successRate >= 50 ? 'bg-yellow-100 text-yellow-700' :
+                      stat.totalActivities > 0 ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-400'
                     }`}>
-                      {stat.successRate}%
+                      {stat.totalActivities > 0 ? `${stat.successRate}%` : 'ไม่มีการบันทึก'}
                     </span>
                   </div>
-                  <div className="w-full bg-gray-200 rounded-full h-3">
+
+                  {/* แถบความคืบหน้า */}
+                  <div className="w-full bg-gray-200 rounded-full h-2.5 mb-3">
                     <div
-                      className={`h-3 rounded-full transition-all ${
+                      className={`h-2.5 rounded-full ${
                         stat.successRate >= 80 ? 'bg-green-500' :
-                        stat.successRate >= 50 ? 'bg-yellow-500' : 'bg-red-500'
+                        stat.successRate >= 50 ? 'bg-yellow-500' : 'bg-red-400'
                       }`}
-                      style={{ width: `${(stat.successRate / maxSuccessRate) * 100}%` }}
+                      style={{ width: `${stat.successRate}%` }}
                     ></div>
                   </div>
-                  <div className="flex justify-between text-xs text-gray-500">
-                    <span>บันทึก {stat.daysRecorded} วัน</span>
-                    <span>{stat.completedActivities}/{stat.totalActivities} กิจกรรม</span>
+
+                  <div className="flex gap-4 text-xs text-gray-600 mb-3">
+                    <span>🗓 บันทึก {stat.daysRecorded}/7 วัน</span>
+                    <span>✅ ทำสำเร็จ {stat.completedActivities}/{stat.totalActivities} รายการ</span>
                   </div>
+
+                  {/* รายชื่อกิจกรรมที่ทำสำเร็จ */}
+                  {stat.doneActivityNames.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {stat.doneActivityNames.slice(0, 8).map(name => (
+                        <span key={name} className="px-2 py-0.5 bg-green-50 text-green-700 border border-green-200 rounded-full text-[11px]">
+                          ✓ {name}
+                        </span>
+                      ))}
+                      {stat.doneActivityNames.length > 8 && (
+                        <span className="px-2 py-0.5 bg-gray-100 text-gray-500 rounded-full text-[11px]">
+                          +{stat.doneActivityNames.length - 8} รายการ
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
-              ))}
-            </div>
+              );
+            })}
           </div>
-        )}
-
-        {/* ตารางรายละเอียดรายสัปดาห์ */}
-        {weeklyStats.length > 0 && (
-          <div className="bg-white rounded-xl shadow-sm border overflow-hidden">
-            <div className="p-6 border-b border-gray-200">
-              <h2 className="text-lg font-bold text-gray-800 flex items-center gap-2">
-                <Calendar className="w-5 h-5 text-green-600" />
-                รายละเอียดรายสัปดาห์ (ทั้งหมด {weeklyStats.length} สัปดาห์)
-              </h2>
-            </div>
-            <div className="overflow-x-auto max-h-96 overflow-y-auto">
-              <table className="w-full">
-                <thead className="bg-gray-50 border-b border-gray-200 sticky top-0">
-                  <tr>
-                    <th className="px-4 py-3 text-left text-sm font-semibold text-gray-700">สัปดาห์</th>
-                    <th className="px-4 py-3 text-left text-sm font-semibold text-gray-700">ช่วงวันที่</th>
-                    <th className="px-4 py-3 text-center text-sm font-semibold text-gray-700">วันที่บันทึก</th>
-                    <th className="px-4 py-3 text-center text-sm font-semibold text-gray-700">กิจกรรมทั้งหมด</th>
-                    <th className="px-4 py-3 text-center text-sm font-semibold text-gray-700">ทำสำเร็จ</th>
-                    <th className="px-4 py-3 text-center text-sm font-semibold text-gray-700">อัตราสำเร็จ</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-200">
-                  {weeklyStats.map((stat) => (
-                    <tr key={`${stat.year}-W${stat.week}`} className="hover:bg-gray-50">
-                      <td className="px-4 py-3 text-sm font-medium text-gray-800">
-                        สัปดาห์ {stat.week}
-                      </td>
-                      <td className="px-4 py-3 text-sm text-gray-600">
-                        {formatThaiDate(stat.startDate)} - {formatThaiDate(stat.endDate)}
-                      </td>
-                      <td className="px-4 py-3 text-sm text-center">
-                        <span className="px-2 py-1 bg-blue-100 text-blue-700 rounded-full text-xs font-bold">
-                          {stat.daysRecorded} วัน
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-sm text-center text-gray-700">
-                        {stat.totalActivities}
-                      </td>
-                      <td className="px-4 py-3 text-sm text-center">
-                        <span className="flex items-center justify-center gap-1">
-                          <CheckCircle2 className="w-4 h-4 text-green-500" />
-                          {stat.completedActivities}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-sm text-center">
-                        <span className={`px-2 py-1 rounded-full text-xs font-bold ${
-                          stat.successRate >= 80 ? 'bg-green-100 text-green-700' :
-                          stat.successRate >= 50 ? 'bg-yellow-100 text-yellow-700' :
-                          'bg-red-100 text-red-700'
-                        }`}>
-                          {stat.successRate}%
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* ไม่มีข้อมูล */}
-        {weeklyStats.length === 0 && (
+        ) : (
           <div className="text-center py-12 bg-white rounded-xl border border-dashed">
             <AlertCircle className="w-12 h-12 mx-auto mb-3 text-gray-300" />
             <p className="text-gray-500">ยังไม่มีข้อมูลการบันทึกกิจกรรม</p>
           </div>
         )}
 
-        {/* ปุ่มดูย้อนหลังรายวัน */}
+        {/* ปุ่มดูรายวัน */}
         <div className="flex justify-center">
           <button
             onClick={() => router.push(`/admin/patients/${patientId}/oneday?from=care-pathway`)}
