@@ -1,9 +1,8 @@
 // app/admin/patients/[id]/oneday/page.tsx
-// ✅ v3 — 24 ธ.ค. 2569: เพิ่มฟีเจอร์บันทึกกิจกรรมย้อนหลัง
-//    - ปุ่ม ✏️ บันทึกด้านขวาของแต่ละวันในแถบ 7 วัน
-//    - Modal ติ๊กกิจกรรมตามหมวดหมู่ (อาหาร/ออกกำลังกาย/วัด/พักผ่อน)
-//    - บันทึก/อัปเดตลง Supabase (upsert records)
-//    - Reload data หลังบันทึก
+// ✅ v4 — 24 ธ.ค. 2569: แก้ error "duplicate key records_user_activity_date_unique"
+//    - เปลี่ยน delete+insert → upsert(onConflict) + ลบเฉพาะรายการที่ไม่ได้ติ๊ก
+//    - check error ทุก query + fallback delete-all→insert ถ้า RLS ไม่อนุญาต update
+//    - คงฟีเจอร์ v3: ปุ่ม ✏️ บันทึก 7 วัน, modal ติ๊กกิจกรรม, pre-check, reload
 'use client';
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -67,7 +66,7 @@ function OneDayContent() {
   const [errorDetail, setErrorDetail] = useState('');
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
-  // ✅ v3: Modal บันทึก
+  // Modal บันทึก
   const [showRecordModal, setShowRecordModal] = useState(false);
   const [recordDate, setRecordDate] = useState<string>('');
   const [checkedActivities, setCheckedActivities] = useState<Set<string>>(new Set());
@@ -86,7 +85,6 @@ function OneDayContent() {
     if (!user || !patientId) return;
     setLoading(true);
     try {
-      // 1. โหลดข้อมูลผู้รับบริการ
       const { data: prof, error: e1 } = await supabase
         .from('profiles')
         .select('*')
@@ -108,7 +106,6 @@ function OneDayContent() {
       }
       setPatient(prof);
 
-      // 2. โหลดกิจกรรมตามระดับความพร้อม
       const pamLevel = prof.pam_level || 'L2';
       const { data: actsData, error: e2 } = await supabase
         .from('activities')
@@ -119,7 +116,6 @@ function OneDayContent() {
       if (e2) console.warn('[OneDay] activities error:', e2.message);
       setActivities(actsData || []);
 
-      // 3. โหลด records ย้อนหลัง 14 วัน
       const startDate = new Date();
       startDate.setDate(startDate.getDate() - 14);
       const { data: recData, error: e3 } = await supabase
@@ -191,11 +187,10 @@ function OneDayContent() {
   };
 
   // ============================================================
-  // ✏️ v3: เปิด Modal บันทึก
+  // ✏️ เปิด Modal บันทึก (pre-check ของวันนั้น)
   // ============================================================
   const openRecordModal = (dateStr: string) => {
     setRecordDate(dateStr);
-    // โหลด activities ที่ติ๊กแล้วของวันนั้น
     const dayRecords = records.filter(r => r.record_date === dateStr && r.is_completed);
     const checked = new Set(dayRecords.map(r => r.activity_id));
     setCheckedActivities(checked);
@@ -211,41 +206,74 @@ function OneDayContent() {
     });
   };
 
+  // ============================================================
+  // ✅ v4: handleSaveRecord — upsert + check error + fallback
+  //    แก้ "duplicate key records_user_activity_date_unique"
+  // ============================================================
   const handleSaveRecord = async () => {
-    if (!recordDate || !patient) return;
+    if (!recordDate) return;
     setSavingRecord(true);
     try {
-      // ลบ records เก่าของวันนั้น
-      await supabase
+      // ขั้น 1: โหลด records เดิมของวันนั้น
+      const { data: existing, error: e1 } = await supabase
         .from('records')
-        .delete()
+        .select('id, activity_id')
         .eq('user_id', patientId)
         .eq('record_date', recordDate);
+      if (e1) throw new Error('โหลดข้อมูลเดิมไม่สำเร็จ: ' + e1.message);
 
-      // Insert records ใหม่ (เฉพาะที่ติ๊ก)
-      const newRecords = Array.from(checkedActivities).map(actId => ({
+      // ขั้น 2: ลบเฉพาะรายการที่ "ไม่ได้ติ๊ก" (ตาม id — ไม่พึ่ง delete ทั้งวัน)
+      const toDelete = (existing || []).filter(r => !checkedActivities.has(r.activity_id));
+      if (toDelete.length > 0) {
+        const { error: e2 } = await supabase
+          .from('records')
+          .delete()
+          .in('id', toDelete.map(r => r.id));
+        if (e2) throw new Error('ลบรายการเดิมไม่สำเร็จ: ' + e2.message);
+      }
+
+      // ขั้น 3: upsert รายการที่ติ๊ก (มีอยู่ → update, ไม่มี → insert)
+      const now = new Date().toISOString();
+      const toSave = Array.from(checkedActivities).map(actId => ({
         user_id: patientId,
         activity_id: actId,
         record_date: recordDate,
         is_completed: true,
-        created_at: new Date().toISOString(),
+        notes: null,
+        created_at: now,
+        updated_at: now,
       }));
 
-      if (newRecords.length > 0) {
-        const { error } = await supabase
+      if (toSave.length > 0) {
+        const { error: upErr } = await supabase
           .from('records')
-          .insert(newRecords);
-        if (error) throw error;
+          .upsert(toSave, { onConflict: 'user_id,activity_id,record_date' });
+
+        // ✅ fallback: ถ้า RLS ไม่อนุญาต update (upsert ล้ม) → ลบเฉพาะ activity ที่ติ๊ก แล้ว insert ใหม่
+        if (upErr) {
+          console.warn('[OneDay] upsert failed, trying delete+insert fallback:', upErr.message);
+          const { error: dErr } = await supabase
+            .from('records')
+            .delete()
+            .eq('user_id', patientId)
+            .eq('record_date', recordDate)
+            .in('activity_id', Array.from(checkedActivities));
+          if (dErr) throw new Error('บันทึกไม่สำเร็จ: ' + upErr.message);
+
+          const { error: iErr } = await supabase
+            .from('records')
+            .insert(toSave);
+          if (iErr) throw new Error('บันทึกไม่สำเร็จ: ' + iErr.message);
+        }
       }
 
-      // Reload data
       await loadData();
       setShowRecordModal(false);
       setRecordDate('');
       setCheckedActivities(new Set());
     } catch (e: any) {
       console.error('❌ [saveRecord]', e);
-      alert('❌ บันทึกไม่สำเร็จ: ' + (e?.message || ''));
+      alert('❌ ' + (e?.message || 'บันทึกไม่สำเร็จ'));
     } finally {
       setSavingRecord(false);
     }
@@ -307,7 +335,7 @@ function OneDayContent() {
             <h3 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
               <Calendar className="w-4 h-4 text-blue-600" /> ภาพรวม 7 วันล่าสุด
             </h3>
-            <p className="text-xs text-gray-500">กด ✏️ เพื่อบันทึก/แก้ไขกิจกรรมของวันนั้น</p>
+            <p className="text-xs text-gray-500">กด ✏️ บันทึก เพื่อติ๊กกิจกรรมของวันนั้น</p>
           </div>
           <div className="flex gap-2 overflow-x-auto pb-2">
             {last7Days.map(dateStr => {
@@ -343,7 +371,6 @@ function OneDayContent() {
                       )}
                     </div>
                   </button>
-                  {/* ✅ v3: ปุ่มบันทึกด้านขวาของแต่ละวัน */}
                   <button
                     onClick={() => openRecordModal(dateStr)}
                     className="w-20 py-1.5 bg-gradient-to-r from-blue-500 to-cyan-500 text-white rounded-lg text-xs font-medium hover:from-blue-600 hover:to-cyan-600 transition-all flex items-center justify-center gap-1 shadow-sm"
@@ -430,12 +457,11 @@ function OneDayContent() {
       </div>
 
       {/* ============================================================ */}
-      {/* ✅ v3: Modal บันทึกกิจกรรม */}
+      {/* Modal บันทึกกิจกรรม */}
       {/* ============================================================ */}
       {showRecordModal && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
-            {/* Header Modal */}
             <div className="sticky top-0 bg-white border-b border-gray-200 p-4 flex items-center justify-between">
               <div>
                 <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
@@ -449,12 +475,12 @@ function OneDayContent() {
               <button
                 onClick={() => { setShowRecordModal(false); setRecordDate(''); }}
                 className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg"
+                disabled={savingRecord}
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Body Modal */}
             <div className="p-4 space-y-4">
               {(['food', 'exercise', 'measurement', 'rest'] as const).map(type => {
                 const meta = CATEGORY_META[type];
@@ -484,6 +510,7 @@ function OneDayContent() {
                               checked={isChecked}
                               onChange={() => toggleActivity(act.id)}
                               className="w-5 h-5 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                              disabled={savingRecord}
                             />
                             <span className={`text-sm font-medium ${isChecked ? 'text-gray-800' : 'text-gray-600'}`}>
                               {act.activity_name_th}
@@ -500,7 +527,6 @@ function OneDayContent() {
               })}
             </div>
 
-            {/* Footer Modal */}
             <div className="sticky bottom-0 bg-white border-t border-gray-200 p-4 flex gap-3">
               <button
                 onClick={() => { setShowRecordModal(false); setRecordDate(''); }}
