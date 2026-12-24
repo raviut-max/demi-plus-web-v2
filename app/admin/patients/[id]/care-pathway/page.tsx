@@ -1,7 +1,6 @@
 // app/admin/patients/[id]/care-pathway/page.tsx
-// ✅ v8 — 24 ธ.ค. 2569: สลับข้อ 3 (ทดลองทำ) ↔ ข้อ 5 (ชีวิต 1 วัน)
-//    + แก้ artifact ทั้งหมด (supa base, User Check, = >, & &, first_nam e, defau lt, fuct ion)
-//    + คง logic buildStages เดิม (map ตาม m.id → ไม่กระทบการสลับ)
+// ✅ v9 — 24 ธ.ค. 2569: ขั้น 6 actionUrl เพิ่ม ?patient_id=${p}
+//    + แก้ artifact ทั้งหมด (UserC heck, = >, & &, first_nam e, defau lt, fuct ion, s elect, d ata)
 'use client';
 import { useEffect, useState, useCallback, Suspense } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -24,7 +23,7 @@ const formatThaiDate = (d: string | null | undefined) => {
 };
 
 // ============================================================
-// 🎨 Helpers — ระดับความพร้อม (ตามเอกสาร)
+// 🎨 Helpers — ระดับความพร้อม
 // ============================================================
 const readinessBadgeClass = (level?: string | null) => {
   switch (level) {
@@ -79,7 +78,7 @@ interface CareStage {
 }
 
 // ============================================================
-// 🗺️ STAGE_META — ✅ v8: สลับข้อ 3 (ทดลองทำ) ↔ ข้อ 5 (ชีวิต 1 วัน)
+// 🗺️ STAGE_META — ✅ v9: ขั้น 6 เพิ่ม ?patient_id=${p}
 // ============================================================
 const STAGE_META = [
   {
@@ -100,7 +99,6 @@ const STAGE_META = [
     historyLabel: 'ดูความฝันของฉัน',
     historyUrl: (p: string) => `/admin/patients/${p}/dream`,
   },
-  // ✅ v8: ข้อ 3 = ทดลองทำ (เดิมเป็นข้อ 5)
   {
     id: 'trial', no: 3, title: 'ทดลองทำ',
     description: 'ประวัติการทำตามเป้าหมาย — บันทึกกิจกรรมรายวัน (ทำได้/ไม่ได้ + หมายเหตุ)',
@@ -119,7 +117,6 @@ const STAGE_META = [
     historyLabel: 'ดูประวัติเป้าหมาย',
     historyUrl: (p: string) => `/admin/patients/${p}/goals?from=care-pathway`,
   },
-  // ✅ v8: ข้อ 5 = ชีวิต 1 วันของฉัน (เดิมเป็นข้อ 3)
   {
     id: 'oneday', no: 5, title: 'ชีวิต 1 วันของฉัน',
     description: 'สรุปกิจวัตรรายวันที่ผู้รับบริการบันทึก แยกตามระดับความพร้อม (ระดับ 2/3 หรือ 4)',
@@ -130,11 +127,12 @@ const STAGE_META = [
     historyUrl: (p: string) => `/admin/patients/${p}/oneday?from=care-pathway`,
   },
   {
-    id: 'follow', no: 6, title: 'ติดตามต่อเนื่อง',
+    id: 'follow', no: 6, title: 'การติดตามผล',
     description: 'การตามผลต่อเนื่อง — บันทึกน้ำหนัก ความดัน น้ำตาล ความมั่นใจ และแผนปฏิบัติ',
     icon: FileText,
     actionLabel: 'บันทึกการติดตามผล',
-    actionUrl: (p: string) => `/admin/appointments/followup/${p}?from=care-pathway`,
+    // ✅ v9: เพิ่ม ?patient_id=${p} เพื่อให้หน้า followup รู้ว่าเป็น create mode
+    actionUrl: (p: string) => `/admin/appointments/followup/${p}?patient_id=${p}&from=care-pathway`,
     historyLabel: 'ดูประวัติการติดตามผล',
     historyUrl: (p: string) => `/admin/patients/${p}/followup-history?from=care-pathway`,
   },
@@ -146,7 +144,7 @@ const STATUS_UI: Record<StageStatus, { label: string; badge: string; circle: str
 };
 
 // ============================================================
-// 🏗️ buildStages — map ตาม m.id (ไม่ขึ้นกับลำดับใน STAGE_META)
+// 🏗️ buildStages
 // ============================================================
 function buildStages(
   screenings: any[],
