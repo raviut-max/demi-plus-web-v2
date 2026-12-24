@@ -1,9 +1,8 @@
 // app/admin/patients/[id]/oneday/page.tsx
-// ✅ v12 — 24 ธ.ค. 2569: ใช้ API route ทั้ง GET + POST (service role ข้าม RLS)
-//    - loadData() เรียก GET /api/admin/oneday-records → ได้ข้อมูลจริง
-//    - handleSaveRecord() เรียก POST /api/admin/oneday-records → บันทึกลง DB จริง
-//    - UI อัปเดตทันทีหลังบันทึก (ไม่ต้อง reload จาก supabase client)
-//    + debug log ละเอียดทุกขั้นตอน
+// ✅ v13 — 24 ธ.ค. 2569: Optimistic update (เร็วขึ้น)
+//    - หลัง API สำเร็จ → update state โดยตรง (ไม่ต้อง reload ทั้งหมด)
+//    - ไม่ setLoading ตอนบันทึก → UI ไม่กระพริบ
+//    - Merge ข้อมูลใหม่เข้า records → UI อัปเดตทันที
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -84,13 +83,12 @@ function OneDayContent() {
   }, [router]);
 
   // ============================================================
-  // 📥 loadData — โหลดข้อมูลผ่าน API route (service role ข้าม RLS)
+  // 📥 loadData — โหลดข้อมูลทั้งหมดจาก DB (เรียกเฉพาะตอน mount)
   // ============================================================
   const loadData = useCallback(async () => {
     if (!user || !patientId) return;
     setLoading(true);
     try {
-      // 1. โหลดข้อมูลผู้รับบริการ (ยังใช้ supabase client ได้ เพราะ profiles มี policy เปิด)
       const { data: prof, error: e1 } = await supabase
         .from('profiles')
         .select('*')
@@ -112,7 +110,6 @@ function OneDayContent() {
       }
       setPatient(prof);
 
-      // 2. โหลดกิจกรรมตามระดับความพร้อม
       const pamLevel = prof.pam_level || 'L2';
       const { data: actsData, error: e2 } = await supabase
         .from('activities')
@@ -123,7 +120,6 @@ function OneDayContent() {
       if (e2) console.warn('[OneDay] activities error:', e2.message);
       setActivities(actsData || []);
 
-      // 3. ✅ v12: โหลด records ผ่าน API route (service role ข้าม RLS)
       const startDate = new Date();
       startDate.setDate(startDate.getDate() - 14);
       const res = await fetch(
@@ -140,7 +136,6 @@ function OneDayContent() {
         setRecords(data.records || []);
       }
 
-      // ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว
       if (!initialDateDoneRef.current) {
         if (data.records && data.records.length > 0) {
           setSelectedDate(data.records[0].record_date);
@@ -223,7 +218,9 @@ function OneDayContent() {
   };
 
   // ============================================================
-  // ✅ v12: handleSaveRecord — เรียก API POST (service role ข้าม RLS)
+  // ✅ v13: handleSaveRecord — Optimistic update (เร็วขึ้น)
+  //    - ไม่ reload ทั้งหมด → update state โดยตรง
+  //    - ไม่ setLoading → UI ไม่กระพริบ
   // ============================================================
   const handleSaveRecord = async () => {
     if (!recordDate) return;
@@ -251,8 +248,23 @@ function OneDayContent() {
 
       console.log('✅ [saveRecord] สำเร็จ: deleted=', data.deleted, ', inserted=', data.inserted);
 
-      // Reload ข้อมูลทั้งหมดจาก API
-      await loadData();
+      // ✅ v13: Optimistic update — update state โดยตรง (ไม่ต้อง reload)
+      setRecords(prev => {
+        // ลบ records เก่าของวันนั้น
+        const withoutDate = prev.filter(r => r.record_date !== recordDate);
+        // เพิ่ม records ใหม่
+        const now = new Date().toISOString();
+        const newRecords = Array.from(checkedActivities).map((actId, idx) => ({
+          id: `temp-${Date.now()}-${idx}`,
+          activity_id: actId,
+          record_date: recordDate,
+          is_completed: true,
+          notes: null,
+        }));
+        console.log('🔄 [saveRecord] records:', prev.length, '→', withoutDate.length, '→', withoutDate.length + newRecords.length);
+        return [...withoutDate, ...newRecords];
+      });
+
       setSelectedDate(recordDate);
       setShowRecordModal(false);
       setRecordDate('');
