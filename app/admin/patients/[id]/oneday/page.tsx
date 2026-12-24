@@ -1,9 +1,8 @@
 // app/admin/patients/[id]/oneday/page.tsx
-// ✅ v10 — 24 ธ.ค. 2569: ย้ายบันทึกไป API route (service role ข้าม RLS)
-//    สาเหตุ: ระบบ login ด้วย id_card (ไม่ใช่ Supabase Auth) → auth.uid() = null → RLS fail
-//    วิธี: POST /api/admin/oneday-records → server ใช้ service role → delete+insert ได้
-//    + debug log ละเอียดทุกขั้นตอน (client + server)
-//    + คงฟีเจอร์เดิม: ปุ่ม ✏️ บันทึก 7 วัน, modal, pre-check, ยืนวันที่, reload
+// ✅ v11 — 24 ธ.ค. 2569: Update state โดยตรงหลัง API สำเร็จ (ไม่ต้อง reload)
+//    สาเหตุ: loadData() ใช้ supabase client → RLS อาจบล็อก SELECT
+//    วิธี: merge ข้อมูลใหม่เข้า records state โดยตรง → UI อัปเดตทันที
+//    + debug log ละเอียดทุกขั้นตอน
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -67,10 +66,8 @@ function OneDayContent() {
   const [errorDetail, setErrorDetail] = useState('');
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
-  // ✅ v8: ref — ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว
   const initialDateDoneRef = useRef(false);
 
-  // Modal บันทึก
   const [showRecordModal, setShowRecordModal] = useState(false);
   const [recordDate, setRecordDate] = useState<string>('');
   const [checkedActivities, setCheckedActivities] = useState<Set<string>>(new Set());
@@ -86,13 +83,12 @@ function OneDayContent() {
   }, [router]);
 
   // ============================================================
-  // 📥 loadData — โหลดข้อมูลทั้งหมดจาก DB (อ่านผ่าน RLS ได้ เพราะ SELECT policy เปิด)
+  // 📥 loadData — โหลดข้อมูลทั้งหมดจาก DB
   // ============================================================
   const loadData = useCallback(async () => {
     if (!user || !patientId) return;
     setLoading(true);
     try {
-      // 1. โหลดข้อมูลผู้รับบริการ
       const { data: prof, error: e1 } = await supabase
         .from('profiles')
         .select('*')
@@ -114,7 +110,6 @@ function OneDayContent() {
       }
       setPatient(prof);
 
-      // 2. โหลดกิจกรรมตามระดับความพร้อม
       const pamLevel = prof.pam_level || 'L2';
       const { data: actsData, error: e2 } = await supabase
         .from('activities')
@@ -125,7 +120,6 @@ function OneDayContent() {
       if (e2) console.warn('[OneDay] activities error:', e2.message);
       setActivities(actsData || []);
 
-      // 3. โหลด records ย้อนหลัง 14 วัน (ข้อมูลสดจาก DB)
       const startDate = new Date();
       startDate.setDate(startDate.getDate() - 14);
       const { data: recData, error: e3 } = await supabase
@@ -135,9 +129,15 @@ function OneDayContent() {
         .gte('record_date', startDate.toISOString().split('T')[0])
         .order('record_date', { ascending: false });
       if (e3) console.warn('[OneDay] records error:', e3.message);
+      
+      // ✅ v11: debug log — ดูว่า loadData ได้ข้อมูลกี่แถว
+      console.log('📥 [loadData] records ได้:', recData?.length ?? 0, 'แถว');
+      if (recData && recData.length > 0) {
+        console.log('📥 [loadData] ตัวอย่าง:', recData.slice(0, 3));
+      }
+      
       setRecords(recData || []);
 
-      // ✅ v8: ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว
       if (!initialDateDoneRef.current) {
         if (recData && recData.length > 0) {
           setSelectedDate(recData[0].record_date);
@@ -201,12 +201,8 @@ function OneDayContent() {
     }
   };
 
-  // ============================================================
-  // ✏️ เปิด Modal บันทึก (pre-check ของวันที่ที่กด)
-  // ============================================================
   const openRecordModal = (dateStr: string) => {
     setRecordDate(dateStr);
-    // ✅ v8: ยืน selectedDate ตามวันที่ที่จะบันทึก
     setSelectedDate(dateStr);
     const dayRecords = records.filter(r => r.record_date === dateStr && r.is_completed);
     const checked = new Set(dayRecords.map(r => r.activity_id));
@@ -224,8 +220,7 @@ function OneDayContent() {
   };
 
   // ============================================================
-  // ✅ v10: handleSaveRecord — เรียก API route (service role ข้าม RLS)
-  //    + debug log ละเอียดทุกขั้นตอน
+  // ✅ v11: handleSaveRecord — Update state โดยตรง (ไม่ต้อง reload)
   // ============================================================
   const handleSaveRecord = async () => {
     if (!recordDate) return;
@@ -234,7 +229,6 @@ function OneDayContent() {
     try {
       debugLogs.push(`[Client] เริ่มบันทึก: date=${recordDate}, activities=${checkedActivities.size}`);
       debugLogs.push(`[Client] patientId=${patientId}, userId=${user?.id}, role=${user?.role}`);
-      console.log('📝 [saveRecord] Logs:', debugLogs);
 
       const res = await fetch('/api/admin/oneday-records', {
         method: 'POST',
@@ -251,7 +245,6 @@ function OneDayContent() {
       const data = await res.json();
       debugLogs.push(`[Client] response: ${JSON.stringify(data).slice(0, 300)}`);
 
-      // ✅ แสดง server logs ใน console ด้วย (จาก API)
       if (data.logs && Array.isArray(data.logs)) {
         console.log('📡 [saveRecord] Server logs:', data.logs);
       }
@@ -267,14 +260,40 @@ function OneDayContent() {
       debugLogs.push(`[Client] ✅ สำเร็จ: deleted=${data.deleted}, inserted=${data.inserted}`);
       console.log('✅ [saveRecord] Logs:', debugLogs);
 
-      // Reload ข้อมูลทั้งหมดจาก DB
-      await loadData();
+      // ✅ v11: Update state โดยตรง — ไม่ต้อง reload
+      console.log('🔄 [saveRecord] ขั้น 4: Update state โดยตรง...');
+      setRecords(prev => {
+        // ลบ records เก่าของวันนั้น
+        const withoutDate = prev.filter(r => r.record_date !== recordDate);
+        // เพิ่ม records ใหม่
+        const now = new Date().toISOString();
+        const newRecords = Array.from(checkedActivities).map((actId, idx) => ({
+          id: `temp-${Date.now()}-${idx}`, // temp id (จะ replace เมื่อ reload)
+          activity_id: actId,
+          record_date: recordDate,
+          is_completed: true,
+          notes: null,
+        }));
+        console.log('🔄 [saveRecord] records เดิม:', prev.length, '→ หลังลบ:', withoutDate.length, '→ หลังเพิ่ม:', withoutDate.length + newRecords.length);
+        return [...withoutDate, ...newRecords];
+      });
+
       setSelectedDate(recordDate);
       setShowRecordModal(false);
       setRecordDate('');
       setCheckedActivities(new Set());
 
-      alert(`✅ บันทึกกิจกรรมวันที่ ${formatThaiDate(recordDate)} สำเร็จ!\n\nจำนวน: ${checkedActivities.size} รายการ\n\n(ตรวจสอบ: F5 แล้วข้อมูลต้องยังอยู่)`);
+      alert(`✅ บันทึกกิจกรรมวันที่ ${formatThaiDate(recordDate)} สำเร็จ!\n\nจำนวน: ${checkedActivities.size} รายการ`);
+
+      // ✅ v11: ลอง reload หลัง update state (ถ้า RLS อนุญาต จะได้ข้อมูลจริง)
+      console.log('🔄 [saveRecord] ขั้น 5: ลอง reload...');
+      setTimeout(() => {
+        loadData().then(() => {
+          console.log('✅ [saveRecord] reload สำเร็จ');
+        }).catch(e => {
+          console.warn('⚠️ [saveRecord] reload ล้ม (แต่ state update แล้ว):', e.message);
+        });
+      }, 500);
     } catch (e: any) {
       debugLogs.push(`[Client] ❌ exception: ${e?.message || String(e)}`);
       console.error('❌ [saveRecord]', e, '\nLogs:', debugLogs);
