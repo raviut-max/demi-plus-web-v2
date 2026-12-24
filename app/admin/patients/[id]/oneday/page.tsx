@@ -1,9 +1,9 @@
 // app/admin/patients/[id]/oneday/page.tsx
-// ✅ v5 — 24 ธ.ค. 2569: แก้บั๊ก "บันทึกวันย้อนหลังแล้วเด้งไปวันที่มีบันทึกล่าสุด"
-//    - loadData: ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว (ไม่บังคับทุก reload)
-//    - handleSaveRecord: หลังบันทึก → setSelectedDate(recordDate) ยืนวันที่เพิ่งบันทึก
-//    - v4: upsert แก้ duplicate key records_user_activity_date_unique (คงไว้)
-//    - v3: ปุ่ม ✏️ บันทึก 7 วัน + modal ติ๊กกิจกรรม (คงไว้)
+// ✅ v6 — 24 ธ.ค. 2569: แก้ปัญหา "บันทึกแล้วแต่ UI ไม่เปลี่ยน"
+//    - เปลี่ยนจาก reload ทั้งหมด → query เฉพาะวันที่ + merge state โดยตรง
+//    - Bypass Supabase cache
+//    - เพิ่ม alert ยืนยันหลังบันทึกสำเร็จ
+//    - คงฟีเจอร์ v5: ปุ่ม ✏️ บันทึก 7 วัน, modal ติ๊ก, pre-check, ยืนวันที่
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -85,6 +85,9 @@ function OneDayContent() {
     setUser(userData);
   }, [router]);
 
+  // ============================================================
+  // 📥 loadData — โหลดข้อมูลทั้งหมด (เรียกครั้งเดียวตอน mount)
+  // ============================================================
   const loadData = useCallback(async () => {
     if (!user || !patientId) return;
     setLoading(true);
@@ -132,7 +135,6 @@ function OneDayContent() {
       setRecords(recData || []);
 
       // ✅ v5: ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว
-      //    (เดิมบังคับทุก reload → ทำให้เด้งไปวันที่มีบันทึกล่าสุด)
       if (!initialDateDoneRef.current) {
         if (recData && recData.length > 0) {
           setSelectedDate(recData[0].record_date);
@@ -201,7 +203,7 @@ function OneDayContent() {
   // ============================================================
   const openRecordModal = (dateStr: string) => {
     setRecordDate(dateStr);
-    // ✅ v5: ยืน selectedDate ตามวันที่ที่จะบันทึก ด้วย (กันสับสน)
+    // ✅ v5: ยืน selectedDate ตามวันที่ที่จะบันทึก
     setSelectedDate(dateStr);
     const dayRecords = records.filter(r => r.record_date === dateStr && r.is_completed);
     const checked = new Set(dayRecords.map(r => r.activity_id));
@@ -219,13 +221,14 @@ function OneDayContent() {
   };
 
   // ============================================================
-  // ✅ v4+v5: handleSaveRecord — upsert + ยืนวันที่บันทึก
+  // ✅ v6: handleSaveRecord — query เฉพาะวันที่ + merge state โดยตรง
+  //    แก้ปัญหา "บันทึกแล้วแต่ UI ไม่เปลี่ยน"
   // ============================================================
   const handleSaveRecord = async () => {
     if (!recordDate) return;
     setSavingRecord(true);
     try {
-      // ขั้น 1: โหลด records เดิมของ "วันที่ที่เลือก" (ไม่ใช่วันที่อื่น)
+      // ขั้น 1: โหลด records เดิมของ "วันที่ที่เลือก"
       const { data: existing, error: e1 } = await supabase
         .from('records')
         .select('id, activity_id')
@@ -243,12 +246,12 @@ function OneDayContent() {
         if (e2) throw new Error('ลบรายการเดิมไม่สำเร็จ: ' + e2.message);
       }
 
-      // ขั้น 3: upsert รายการที่ติ๊ก — ระบุ record_date = recordDate ตรงๆ
+      // ขั้น 3: upsert รายการที่ติ๊ก
       const now = new Date().toISOString();
       const toSave = Array.from(checkedActivities).map(actId => ({
         user_id: patientId,
         activity_id: actId,
-        record_date: recordDate,   // ← วันที่ที่ผู้ใช้เลือก (18/20/23 ฯลฯ)
+        record_date: recordDate,
         is_completed: true,
         notes: null,
         created_at: now,
@@ -260,7 +263,7 @@ function OneDayContent() {
           .from('records')
           .upsert(toSave, { onConflict: 'user_id,activity_id,record_date' });
 
-        // fallback: ถ้า RLS ไม่อนุญาต update → delete เฉพาะ activity ที่ติ๊ก แล้ว insert ใหม่
+        // fallback: ถ้า RLS ไม่อนุญาต update → delete + insert
         if (upErr) {
           console.warn('[OneDay] upsert failed, trying delete+insert fallback:', upErr.message);
           const { error: dErr } = await supabase
@@ -278,12 +281,36 @@ function OneDayContent() {
         }
       }
 
-      await loadData();
-      // ✅ v5: ยืน selectedDate = วันที่เพิ่งบันทึก (ไม่เด้งไป 23)
+      // ✅ v6: query records ของวันที่เพิ่งบันทึกมาใหม่โดยตรง (bypass cache)
+      const { data: freshRecords, error: eFresh } = await supabase
+        .from('records')
+        .select('id, activity_id, record_date, is_completed, notes')
+        .eq('user_id', patientId)
+        .eq('record_date', recordDate);
+      
+      if (eFresh) {
+        console.warn('[OneDay] fresh query failed:', eFresh.message);
+        // fallback: reload ทั้งหมด
+        await loadData();
+      } else {
+        // ✅ v6: merge เข้า records state โดยตรง (ไม่ต้อง reload ทั้งหมด)
+        setRecords(prev => {
+          // ลบ records เก่าของวันนั้น
+          const withoutDate = prev.filter(r => r.record_date !== recordDate);
+          // เพิ่ม records ใหม่
+          return [...withoutDate, ...(freshRecords || [])];
+        });
+      }
+
+      // ✅ v6: ยืน selectedDate = วันที่เพิ่งบันทึก
       setSelectedDate(recordDate);
+      
       setShowRecordModal(false);
       setRecordDate('');
       setCheckedActivities(new Set());
+
+      // ✅ v6: แสดง confirmation ชัดเจน
+      alert(`✅ บันทึกกิจกรรมวันที่ ${formatThaiDate(recordDate)} สำเร็จ!\n\nจำนวน: ${checkedActivities.size} รายการ`);
     } catch (e: any) {
       console.error('❌ [saveRecord]', e);
       alert('❌ ' + (e?.message || 'บันทึกไม่สำเร็จ'));
