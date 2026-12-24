@@ -1,8 +1,8 @@
 // app/admin/patients/[id]/oneday/page.tsx
-// ✅ v8 — 24 ธ.ค. 2569: ใช้ delete+insert โดยตรง (ไม่ต้อง upsert)
-//    - ทำงานได้กับ RLS ปัจจุบัน (มีแค่ DELETE policy สำหรับ staff)
-//    - ไม่ต้องพึ่ง UPDATE policy
-//    - คงฟีเจอร์ v7: ปุ่ม ✏️ บันทึก 7 วัน, modal ติ๊ก, pre-check, ยืนวันที่, reload
+// ✅ v10 — 24 ธ.ค. 2569: ย้ายบันทึกไป API route (service role ข้าม RLS)
+//    + debug log ละเอียดทุกขั้นตอน (client + server)
+//    + alert แสดง error ชัดเจนพร้อมแนะนำวิธีแก้
+//    + คงฟีเจอร์เดิม: ปุ่ม ✏️ บันทึก 7 วัน, modal, pre-check, ยืนวันที่, reload
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -223,71 +223,55 @@ function OneDayContent() {
   };
 
   // ============================================================
-  // ✅ v8: handleSaveRecord — delete ทั้งวัน + insert ใหม่โดยตรง
-  //    (ไม่ต้อง upsert → ไม่ต้องพึ่ง UPDATE policy)
+  // ✅ v10: handleSaveRecord — เรียก API route (service role ข้าม RLS)
+  //    + debug log ละเอียดทุกขั้นตอน
   // ============================================================
   const handleSaveRecord = async () => {
     if (!recordDate) return;
     setSavingRecord(true);
+    const debugLogs: string[] = [];
     try {
-      console.log('📝 [saveRecord] เริ่มบันทึกวันที่:', recordDate);
-      console.log('📝 [saveRecord] จำนวนที่ติ๊ก:', checkedActivities.size);
+      debugLogs.push(`[Client] เริ่มบันทึก: date=${recordDate}, activities=${checkedActivities.size}`);
+      debugLogs.push(`[Client] patientId=${patientId}, userId=${user?.id}, role=${user?.role}`);
 
-      // ขั้น 1: ลบ records ทั้งหมดของวันนั้น (RLS อนุญาต DELETE สำหรับ staff แล้ว)
-      console.log('🗑️ [saveRecord] ขั้น 1: ลบ records เดิมของวันที่', recordDate);
-      const { error: deleteError } = await supabase
-        .from('records')
-        .delete()
-        .eq('user_id', patientId)
-        .eq('record_date', recordDate);
-      
-      if (deleteError) {
-        console.error('❌ [saveRecord] Delete error:', deleteError);
-        throw new Error(`ลบข้อมูลเดิมไม่สำเร็จ: ${deleteError.message}\n\nอาจเป็นเพราะ RLS policy ไม่อนุญาตให้ admin ลบ records ของผู้ป่วย`);
-      }
-      console.log('✅ [saveRecord] ลบสำเร็จ');
+      const res = await fetch('/api/admin/oneday-records', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          patientId,
+          recordDate,
+          activityIds: Array.from(checkedActivities),
+          userId: user?.id,
+        }),
+      });
 
-      // ขั้น 2: Insert records ใหม่ (เฉพาะที่ติ๊ก) — RLS อนุญาต INSERT สำหรับ anon แล้ว
-      if (checkedActivities.size > 0) {
-        console.log('➕ [saveRecord] ขั้น 2: Insert records ใหม่');
-        const now = new Date().toISOString();
-        const newRecords = Array.from(checkedActivities).map(actId => ({
-          user_id: patientId,
-          activity_id: actId,
-          record_date: recordDate,
-          is_completed: true,
-          notes: null,
-          created_at: now,
-          updated_at: now,
-        }));
+      debugLogs.push(`[Client] HTTP status: ${res.status}`);
+      const data = await res.json();
+      debugLogs.push(`[Client] response: ${JSON.stringify(data).slice(0, 200)}`);
 
-        const { error: insertError } = await supabase
-          .from('records')
-          .insert(newRecords);
-        
-        if (insertError) {
-          console.error('❌ [saveRecord] Insert error:', insertError);
-          throw new Error(`บันทึกข้อมูลใหม่ไม่สำเร็จ: ${insertError.message}`);
-        }
-        console.log('✅ [saveRecord] Insert สำเร็จ', newRecords.length, 'รายการ');
+      if (!res.ok || !data.success) {
+        const errMsg = data.error || 'บันทึกไม่สำเร็จ';
+        debugLogs.push(`[Client] ❌ fail: ${errMsg}`);
+        console.error('❌ [saveRecord] Logs:', debugLogs);
+        alert(`❌ บันทึกไม่สำเร็จ\n\n${errMsg}\n\nดู Console (F12) สำหรับ debug logs`);
+        return;
       }
 
-      // ขั้น 3: Reload ข้อมูลทั้งหมด
-      console.log('🔄 [saveRecord] ขั้น 3: Reload ข้อมูล');
+      debugLogs.push(`[Client] ✅ สำเร็จ: deleted=${data.deleted}, inserted=${data.inserted}`);
+      console.log('✅ [saveRecord] Logs:', debugLogs);
+
+      // Reload ข้อมูลทั้งหมด
       await loadData();
-
-      // ✅ v8: ยืน selectedDate = วันที่ที่บันทึก
       setSelectedDate(recordDate);
-
       setShowRecordModal(false);
       setRecordDate('');
       setCheckedActivities(new Set());
 
-      // ✅ v8: alert ยืนยัน
       alert(`✅ บันทึกกิจกรรมวันที่ ${formatThaiDate(recordDate)} สำเร็จ!\n\nจำนวน: ${checkedActivities.size} รายการ`);
     } catch (e: any) {
-      console.error('❌ [saveRecord]', e);
-      alert('❌ ' + (e?.message || 'บันทึกไม่สำเร็จ'));
+      debugLogs.push(`[Client] ❌ exception: ${e?.message || String(e)}`);
+      console.error('❌ [saveRecord]', e, '\nLogs:', debugLogs);
+      alert(`❌ บันทึกไม่สำเร็จ\n\n${e?.message || 'เกิดข้อผิดพลาด'}\n\nดู Console (F12) สำหรับ debug logs`);
     } finally {
       setSavingRecord(false);
     }
