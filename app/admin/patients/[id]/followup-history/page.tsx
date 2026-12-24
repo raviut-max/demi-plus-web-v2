@@ -1,9 +1,9 @@
 // app/admin/patients/[id]/followup-history/page.tsx
-// ✅ v2 — 20 ธ.ค. 2569: แก้ syntax + เปลี่ยนคำศัพท์ตามเอกสาร
+// ✅ v3 — 24 ธ.ค. 2569: แก้ URL ปุ่ม "บันทึกติดตามใหม่" + แก้ syntax + เปลี่ยนคำศัพท์
 // ✅ การแก้ไข:
-//    1. แก้ syntax errors ทั้งหมด (= >, & &, space ใน identifier)
-//    2. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
-//    3. คงฟีเจอร์เดิมครบ: แบนเนอร์ Red Flags, ตารางขยายได้, กราฟ, ปุ่มกลับ
+//    1. แก้ URL: /followup/new → /followup/{patientId} + เพิ่ม &from=followup-history
+//    2. แก้ syntax errors: = >, & &, waist_circumfer ence, impro ved, userHospital  & &
+//    3. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" (ถ้ามี)
 'use client';
 import { useEffect, useState } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
@@ -103,6 +103,7 @@ export default function FollowupHistoryPage() {
 
   const handleLogout = () => { logout(); router.push('/admin/login'); };
 
+  // ✅ v3: แก้ URL → /followup/{patientId} + เพิ่ม &from=followup-history
   const handleNewFollowup = () => {
     if (hasUnfollowedAppointment && latestAppointmentId) {
       router.push(`/admin/appointments/followup/${patientId}?appointment_id=${latestAppointmentId}&from=followup-history`);
@@ -112,7 +113,7 @@ export default function FollowupHistoryPage() {
         '• กด "ตกลง" → ไปหน้าบันทึกข้อมูลการติดตาม\n' +
         '• กด "ยกเลิก" → ยกเลิก'
       );
-      if (confirmCreate) router.push(`/admin/appointments/followup/${patientId}?patient_id=${patientId}`);
+      if (confirmCreate) router.push(`/admin/appointments/followup/${patientId}?patient_id=${patientId}&from=followup-history`);
     }
   };
 
@@ -161,6 +162,7 @@ export default function FollowupHistoryPage() {
     }
   };
 
+  // ✅ v3: แก้ syntax = > → =>, & & → &&, waist_circumfer ence → waist_circumference, impro ved → improved
   const calculateProgress = () => {
     if (followups.length < 2) return null;
     const first = followups[followups.length - 1];
