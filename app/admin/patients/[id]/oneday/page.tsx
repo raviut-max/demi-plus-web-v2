@@ -1,8 +1,10 @@
 // app/admin/patients/[id]/oneday/page.tsx
-// ✅ v13 — 24 ธ.ค. 2569: Optimistic update (เร็วขึ้น)
-//    - หลัง API สำเร็จ → update state โดยตรง (ไม่ต้อง reload ทั้งหมด)
-//    - ไม่ setLoading ตอนบันทึก → UI ไม่กระพริบ
-//    - Merge ข้อมูลใหม่เข้า records → UI อัปเดตทันที
+// ✅ v12 — 24 ธ.ค. 2569: แถบ 7 วันเลื่อนย้อนหลังได้ + หยุดที่วันแรกที่มี records
+//    - ใช้ API route GET (service role ข้าม RLS)
+//    - แถบแสดง 7 วันจาก selectedDate ย้อนหลัง (ไม่ใช่จากวันนี้)
+//    - ปุ่ม "◀ โหลดวันก่อนหน้า" → ดึงข้อมูล 7 วันก่อนหน้า → append เข้า state
+//    - ปุ่ม disable เมื่อถึงวันแรกที่มี records (oldestDate)
+//    - Optimistic update หลังบันทึก (เร็ว)
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -11,7 +13,7 @@ import { checkSession, isSuperAdmin, getAccessibleHospitalIds } from '@/lib/supa
 import {
   ArrowLeft, Loader2, AlertCircle, CheckCircle2, XCircle,
   Utensils, Dumbbell, Activity, Moon, Calendar,
-  Edit3, Save, X, Check
+  Edit3, Save, X, Check, ChevronLeft
 } from 'lucide-react';
 
 // ============================================================
@@ -66,8 +68,14 @@ function OneDayContent() {
   const [errorDetail, setErrorDetail] = useState('');
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
+  // ✅ v12: ref — ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว
   const initialDateDoneRef = useRef(false);
 
+  // ✅ v12: state สำหรับ infinite scroll ย้อนหลัง
+  const [oldestDate, setOldestDate] = useState<string | null>(null); // วันแรกที่มี records
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  // Modal บันทึก
   const [showRecordModal, setShowRecordModal] = useState(false);
   const [recordDate, setRecordDate] = useState<string>('');
   const [checkedActivities, setCheckedActivities] = useState<Set<string>>(new Set());
@@ -89,6 +97,7 @@ function OneDayContent() {
     if (!user || !patientId) return;
     setLoading(true);
     try {
+      // 1. โหลดข้อมูลผู้รับบริการ
       const { data: prof, error: e1 } = await supabase
         .from('profiles')
         .select('*')
@@ -110,6 +119,7 @@ function OneDayContent() {
       }
       setPatient(prof);
 
+      // 2. โหลดกิจกรรมตามระดับความพร้อม
       const pamLevel = prof.pam_level || 'L2';
       const { data: actsData, error: e2 } = await supabase
         .from('activities')
@@ -120,6 +130,7 @@ function OneDayContent() {
       if (e2) console.warn('[OneDay] activities error:', e2.message);
       setActivities(actsData || []);
 
+      // 3. ✅ v12: โหลด records ผ่าน API route (service role ข้าม RLS)
       const startDate = new Date();
       startDate.setDate(startDate.getDate() - 14);
       const res = await fetch(
@@ -134,8 +145,17 @@ function OneDayContent() {
       } else {
         console.log('📥 [loadData] ✅ ได้ records:', data.records?.length ?? 0, 'แถว');
         setRecords(data.records || []);
+
+        // ✅ v12: หาวันแรกที่มี records (oldestDate)
+        if (data.records && data.records.length > 0) {
+          const dates = data.records.map((r: RecordData) => r.record_date);
+          const oldest = dates.reduce((min: string, d: string) => d < min ? d : min, dates[0]);
+          setOldestDate(oldest);
+          console.log('📅 [loadData] oldestDate:', oldest);
+        }
       }
 
+      // ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว
       if (!initialDateDoneRef.current) {
         if (data.records && data.records.length > 0) {
           setSelectedDate(data.records[0].record_date);
@@ -157,8 +177,9 @@ function OneDayContent() {
   // ============================================================
   // 📊 คำนวณข้อมูล
   // ============================================================
+  // ✅ v12: แถบ 7 วันจาก selectedDate ย้อนหลัง (ไม่ใช่จากวันนี้)
   const last7Days = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date();
+    const d = new Date(selectedDate);
     d.setDate(d.getDate() - i);
     return d.toISOString().split('T')[0];
   }).reverse();
@@ -199,6 +220,66 @@ function OneDayContent() {
     }
   };
 
+  // ============================================================
+  // ✅ v12: โหลดวันก่อนหน้า (infinite scroll ย้อนหลัง)
+  // ============================================================
+  const loadMoreDays = async () => {
+    if (!user || !patientId || !oldestDate) return;
+    
+    // หาวันที่เก่าที่สุดในปัจจุบัน
+    const currentOldest = records.length > 0
+      ? records.reduce((min: string, r: RecordData) => r.record_date < min ? r.record_date : min, records[0].record_date)
+      : selectedDate;
+
+    // คำนวณ startDate = 7 วันก่อน currentOldest
+    const newStartDate = new Date(currentOldest);
+    newStartDate.setDate(newStartDate.getDate() - 7);
+    const newStartDateStr = newStartDate.toISOString().split('T')[0];
+
+    // คำนวณ endDate = 1 วันก่อน currentOldest (กันซ้ำ)
+    const newEndDate = new Date(currentOldest);
+    newEndDate.setDate(newEndDate.getDate() - 1);
+    const newEndDateStr = newEndDate.toISOString().split('T')[0];
+
+    setLoadingMore(true);
+    try {
+      const res = await fetch(
+        `/api/admin/oneday-records?patientId=${patientId}&startDate=${newStartDateStr}&endDate=${newEndDateStr}&userId=${user.id}`
+      );
+      const data = await res.json();
+
+      if (!res.ok || !data.success) {
+        console.error('❌ [loadMore] API error:', data.error);
+        return;
+      }
+
+      if (data.records && data.records.length > 0) {
+        // ✅ v12: append ข้อมูลใหม่เข้า records state
+        setRecords(prev => [...prev, ...data.records]);
+        
+        // อัปเดต oldestDate
+        const dates = data.records.map((r: RecordData) => r.record_date);
+        const newOldest = dates.reduce((min: string, d: string) => d < min ? d : min, dates[0]);
+        setOldestDate(newOldest);
+        console.log('📥 [loadMore] ✅ ได้', data.records.length, 'records | new oldestDate:', newOldest);
+      } else {
+        // ไม่มีข้อมูลเพิ่ม → ถึงวันแรกแล้ว
+        console.log('📅 [loadMore] ไม่มีข้อมูลเพิ่ม → ถึงวันแรกแล้ว');
+      }
+    } catch (e: any) {
+      console.error('❌ [loadMore]', e);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  // ✅ v12: เช็คว่าถึงวันแรกที่มี records แล้วหรือยัง
+  const isAtOldestDate = (() => {
+    if (!oldestDate) return false;
+    const oldestInStrip = last7Days[0]; // วันที่ซ้ายสุดของแถบ
+    return oldestInStrip <= oldestDate;
+  })();
+
   const openRecordModal = (dateStr: string) => {
     setRecordDate(dateStr);
     setSelectedDate(dateStr);
@@ -218,9 +299,7 @@ function OneDayContent() {
   };
 
   // ============================================================
-  // ✅ v13: handleSaveRecord — Optimistic update (เร็วขึ้น)
-  //    - ไม่ reload ทั้งหมด → update state โดยตรง
-  //    - ไม่ setLoading → UI ไม่กระพริบ
+  // ✅ v12: handleSaveRecord — Optimistic update (เร็ว)
   // ============================================================
   const handleSaveRecord = async () => {
     if (!recordDate) return;
@@ -248,12 +327,9 @@ function OneDayContent() {
 
       console.log('✅ [saveRecord] สำเร็จ: deleted=', data.deleted, ', inserted=', data.inserted);
 
-      // ✅ v13: Optimistic update — update state โดยตรง (ไม่ต้อง reload)
+      // ✅ v12: Optimistic update — update state โดยตรง
       setRecords(prev => {
-        // ลบ records เก่าของวันนั้น
         const withoutDate = prev.filter(r => r.record_date !== recordDate);
-        // เพิ่ม records ใหม่
-        const now = new Date().toISOString();
         const newRecords = Array.from(checkedActivities).map((actId, idx) => ({
           id: `temp-${Date.now()}-${idx}`,
           activity_id: actId,
@@ -329,7 +405,7 @@ function OneDayContent() {
       </div>
 
       <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
-        {/* ===== แถบเลือก 7 วันล่าสุด + ปุ่มบันทึก ===== */}
+        {/* ===== แถบเลือก 7 วัน + ปุ่มโหลดวันก่อนหน้า ===== */}
         <div className="bg-white rounded-xl shadow-sm border p-4">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
@@ -383,6 +459,37 @@ function OneDayContent() {
               );
             })}
           </div>
+
+          {/* ✅ v12: ปุ่มโหลดวันก่อนหน้า */}
+          <div className="mt-3 flex justify-center">
+            <button
+              onClick={loadMoreDays}
+              disabled={loadingMore || isAtOldestDate}
+              className="flex items-center gap-2 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-all disabled:opacity-50 disabled:cursor-not-allowed text-sm"
+            >
+              {loadingMore ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  กำลังโหลด...
+                </>
+              ) : isAtOldestDate ? (
+                <>
+                  <ChevronLeft className="w-4 h-4" />
+                  ถึงวันแรกที่มีบันทึกแล้ว
+                </>
+              ) : (
+                <>
+                  <ChevronLeft className="w-4 h-4" />
+                  โหลดวันก่อนหน้า (7 วัน)
+                </>
+              )}
+            </button>
+          </div>
+          {oldestDate && (
+            <p className="text-xs text-gray-400 text-center mt-2">
+              ข้อมูลย้อนหลังถึง: {formatThaiDate(oldestDate)}
+            </p>
+          )}
         </div>
 
         {/* ===== รายละเอียดวันที่เลือก ===== */}

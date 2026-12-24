@@ -1,5 +1,5 @@
 // app/api/admin/oneday-records/route.ts
-// ✅ GET: โหลด records ของ patient (ใช้ service role ข้าม RLS)
+// ✅ GET: โหลด records ของ patient (รองรับ startDate + endDate สำหรับ pagination)
 // ✅ POST: บันทึกกิจกรรมย้อนหลัง (delete + insert)
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
@@ -13,9 +13,10 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const patientId = searchParams.get('patientId');
     const startDate = searchParams.get('startDate');
+    const endDate = searchParams.get('endDate'); // ✅ v11: รองรับ endDate
     const userId = searchParams.get('userId');
 
-    logs.push(`[API GET] patientId=${patientId}, startDate=${startDate}, userId=${userId}`);
+    logs.push(`[API GET] patientId=${patientId}, startDate=${startDate}, endDate=${endDate}, userId=${userId}`);
 
     if (!patientId || !startDate || !userId) {
       return NextResponse.json({ success: false, error: 'ข้อมูลไม่ครบ', logs }, { status: 400 });
@@ -32,12 +33,19 @@ export async function GET(req: NextRequest) {
     }
 
     // Query records (service role ข้าม RLS)
-    const { data: records, error: recErr } = await supabaseAdmin
+    let query = supabaseAdmin
       .from('records')
       .select('id, activity_id, record_date, is_completed, notes')
       .eq('user_id', patientId)
       .gte('record_date', startDate)
       .order('record_date', { ascending: false });
+
+    // ✅ v11: ถ้ามี endDate → จำกัดช่วง (สำหรับ pagination ย้อนหลัง)
+    if (endDate) {
+      query = query.lte('record_date', endDate);
+    }
+
+    const { data: records, error: recErr } = await query;
 
     if (recErr) {
       logs.push(`[API GET] ❌ query error: ${recErr.message}`);

@@ -1,15 +1,15 @@
 // app/admin/patients/[id]/weekly-summary/page.tsx
-// ✅ สร้างใหม่ — 24 ธ.ค. 2569: สรุปชีวิตในสัปดาห์
-//    - แสดงข้อมูลย้อนหลัง 4 สัปดาห์
-//    - แต่ละสัปดาห์: จำนวนวันที่บันทึก, จำนวนกิจกรรมที่ทำสำเร็จ, อัตราความสำเร็จ
-//    - มีกราฟแท่งแสดงแนวโน้ม
+// ✅ v2 — 24 ธ.ค. 2569: แสดงทุกสัปดาห์ที่มีข้อมูล (ไม่จำกัด 4 สัปดาห์)
+//    - คำนวณสัปดาห์ทั้งหมดจากวันแรกที่มี records ถึงปัจจุบัน
+//    - แสดงเรียงจากสัปดาห์ล่าสุด → เก่าสุด
+//    - มีกราฟแท่ง + ตารางรายละเอียด
 'use client';
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase/client';
 import { checkSession, isSuperAdmin, getAccessibleHospitalIds } from '@/lib/supabase/queries';
 import {
-  ArrowLeft, Loader2, AlertCircle, Calendar, TrendingUp, CheckCircle2, XCircle
+  ArrowLeft, Loader2, AlertCircle, Calendar, TrendingUp, CheckCircle2
 } from 'lucide-react';
 
 // ============================================================
@@ -115,19 +115,16 @@ function WeeklySummaryContent() {
         .eq('is_active', true);
       setActivities(actsData || []);
 
-      // 3. โหลด records ย้อนหลัง 28 วัน (4 สัปดาห์)
-      const startDate = new Date();
-      startDate.setDate(startDate.getDate() - 28);
+      // 3. ✅ v2: โหลด records ทั้งหมด (ไม่จำกัด 28 วัน)
       const { data: recData } = await supabase
         .from('records')
         .select('id, activity_id, record_date, is_completed, notes')
         .eq('user_id', patientId)
-        .gte('record_date', startDate.toISOString().split('T')[0])
         .order('record_date', { ascending: false });
       setRecords(recData || []);
 
-      // 4. คำนวณสถิติรายสัปดาห์
-      const stats = calculateWeeklyStats(recData || [], actsData || []);
+      // 4. ✅ v2: คำนวณสถิติทุกสัปดาห์ที่มีข้อมูล
+      const stats = calculateAllWeeklyStats(recData || [], actsData || []);
       setWeeklyStats(stats);
 
       setErrorDetail('');
@@ -141,37 +138,42 @@ function WeeklySummaryContent() {
 
   useEffect(() => { loadData(); }, [loadData]);
 
-  const calculateWeeklyStats = (records: any[], activities: any[]): WeeklyStats[] => {
-    const now = new Date();
-    const currentWeek = getWeekNumber(now.toISOString().split('T')[0], now.getFullYear());
-    const currentYear = now.getFullYear();
-    
+  // ✅ v2: คำนวณทุกสัปดาห์ที่มีข้อมูล (ไม่จำกัด 4 สัปดาห์)
+  const calculateAllWeeklyStats = (records: any[], activities: any[]): WeeklyStats[] => {
+    if (records.length === 0) return [];
+
+    // หาวันแรกและวันสุดท้ายที่มี records
+    const dates = records.map(r => r.record_date);
+    const oldestDate = dates.reduce((min: string, d: string) => d < min ? d : min, dates[0]);
+    const newestDate = dates.reduce((max: string, d: string) => d > max ? d : max, dates[0]);
+
+    const oldestWeek = getWeekNumber(oldestDate, new Date(oldestDate).getFullYear());
+    const oldestYear = new Date(oldestDate).getFullYear();
+    const newestWeek = getWeekNumber(newestDate, new Date(newestDate).getFullYear());
+    const newestYear = new Date(newestDate).getFullYear();
+
     const stats: WeeklyStats[] = [];
-    
-    // คำนวณ 4 สัปดาห์ย้อนหลัง
-    for (let i = 3; i >= 0; i--) {
-      let weekNum = currentWeek - i;
-      let year = currentYear;
-      if (weekNum <= 0) {
-        weekNum += 52;
-        year--;
-      }
-      
-      const { start, end } = getWeekRange(weekNum, year);
-      
+
+    // วนทุกสัปดาห์จาก oldest ถึง newest
+    let currentWeek = oldestWeek;
+    let currentYear = oldestYear;
+
+    while (currentYear < newestYear || (currentYear === newestYear && currentWeek <= newestWeek)) {
+      const { start, end } = getWeekRange(currentWeek, currentYear);
+
       const weekRecords = records.filter(r => {
         const date = r.record_date;
         return date >= start && date <= end;
       });
-      
+
       const uniqueDays = new Set(weekRecords.map(r => r.record_date)).size;
       const totalActivities = weekRecords.length;
       const completedActivities = weekRecords.filter(r => r.is_completed).length;
       const successRate = totalActivities > 0 ? Math.round((completedActivities / totalActivities) * 100) : 0;
-      
+
       stats.push({
-        week: weekNum,
-        year,
+        week: currentWeek,
+        year: currentYear,
         startDate: start,
         endDate: end,
         daysRecorded: uniqueDays,
@@ -179,8 +181,16 @@ function WeeklySummaryContent() {
         completedActivities,
         successRate,
       });
+
+      // เลื่อนไปสัปดาห์ถัดไป
+      currentWeek++;
+      if (currentWeek > 52) {
+        currentWeek = 1;
+        currentYear++;
+      }
     }
-    
+
+    // เรียงจากสัปดาห์ล่าสุด → เก่าสุด
     return stats.reverse();
   };
 
@@ -245,19 +255,17 @@ function WeeklySummaryContent() {
         <div className="bg-white rounded-xl shadow-sm border p-6">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <Calendar className="w-5 h-5 text-purple-600" />
-            ภาพรวม 4 สัปดาห์ล่าสุด
+            ภาพรวมทั้งหมด ({weeklyStats.length} สัปดาห์)
           </h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="bg-purple-50 rounded-lg p-4 border border-purple-200">
-              <p className="text-xs text-purple-600 mb-1">วันที่บันทึกทั้งหมด</p>
-              <p className="text-2xl font-bold text-purple-800">
-                {weeklyStats.reduce((sum, s) => sum + s.daysRecorded, 0)} วัน
-              </p>
+              <p className="text-xs text-purple-600 mb-1">จำนวนสัปดาห์</p>
+              <p className="text-2xl font-bold text-purple-800">{weeklyStats.length} สัปดาห์</p>
             </div>
             <div className="bg-blue-50 rounded-lg p-4 border border-blue-200">
-              <p className="text-xs text-blue-600 mb-1">กิจกรรมทั้งหมด</p>
+              <p className="text-xs text-blue-600 mb-1">วันที่บันทึกทั้งหมด</p>
               <p className="text-2xl font-bold text-blue-800">
-                {weeklyStats.reduce((sum, s) => sum + s.totalActivities, 0)} รายการ
+                {weeklyStats.reduce((sum, s) => sum + s.daysRecorded, 0)} วัน
               </p>
             </div>
             <div className="bg-green-50 rounded-lg p-4 border border-green-200">
@@ -278,104 +286,116 @@ function WeeklySummaryContent() {
         </div>
 
         {/* กราฟแท่งแสดงอัตราความสำเร็จรายสัปดาห์ */}
-        <div className="bg-white rounded-xl shadow-sm border p-6">
-          <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <TrendingUp className="w-5 h-5 text-blue-600" />
-            แนวโน้มอัตราความสำเร็จ
-          </h2>
-          <div className="space-y-4">
-            {weeklyStats.map((stat) => (
-              <div key={`${stat.year}-W${stat.week}`} className="space-y-2">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="font-medium text-gray-700">
-                    สัปดาห์ {stat.week}/{stat.year}
-                  </span>
-                  <span className="text-gray-500">
-                    {formatThaiDate(stat.startDate)} - {formatThaiDate(stat.endDate)}
-                  </span>
-                  <span className={`font-bold ${
-                    stat.successRate >= 80 ? 'text-green-600' :
-                    stat.successRate >= 50 ? 'text-yellow-600' : 'text-red-600'
-                  }`}>
-                    {stat.successRate}%
-                  </span>
+        {weeklyStats.length > 0 && (
+          <div className="bg-white rounded-xl shadow-sm border p-6">
+            <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+              <TrendingUp className="w-5 h-5 text-blue-600" />
+              แนวโน้มอัตราความสำเร็จ (ทุกสัปดาห์)
+            </h2>
+            <div className="space-y-4 max-h-96 overflow-y-auto">
+              {weeklyStats.map((stat) => (
+                <div key={`${stat.year}-W${stat.week}`} className="space-y-2">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="font-medium text-gray-700">
+                      สัปดาห์ {stat.week}/{stat.year}
+                    </span>
+                    <span className="text-gray-500">
+                      {formatThaiDate(stat.startDate)} - {formatThaiDate(stat.endDate)}
+                    </span>
+                    <span className={`font-bold ${
+                      stat.successRate >= 80 ? 'text-green-600' :
+                      stat.successRate >= 50 ? 'text-yellow-600' : 'text-red-600'
+                    }`}>
+                      {stat.successRate}%
+                    </span>
+                  </div>
+                  <div className="w-full bg-gray-200 rounded-full h-3">
+                    <div
+                      className={`h-3 rounded-full transition-all ${
+                        stat.successRate >= 80 ? 'bg-green-500' :
+                        stat.successRate >= 50 ? 'bg-yellow-500' : 'bg-red-500'
+                      }`}
+                      style={{ width: `${(stat.successRate / maxSuccessRate) * 100}%` }}
+                    ></div>
+                  </div>
+                  <div className="flex justify-between text-xs text-gray-500">
+                    <span>บันทึก {stat.daysRecorded} วัน</span>
+                    <span>{stat.completedActivities}/{stat.totalActivities} กิจกรรม</span>
+                  </div>
                 </div>
-                <div className="w-full bg-gray-200 rounded-full h-3">
-                  <div
-                    className={`h-3 rounded-full transition-all ${
-                      stat.successRate >= 80 ? 'bg-green-500' :
-                      stat.successRate >= 50 ? 'bg-yellow-500' : 'bg-red-500'
-                    }`}
-                    style={{ width: `${(stat.successRate / maxSuccessRate) * 100}%` }}
-                  ></div>
-                </div>
-                <div className="flex justify-between text-xs text-gray-500">
-                  <span>บันทึก {stat.daysRecorded} วัน</span>
-                  <span>{stat.completedActivities}/{stat.totalActivities} กิจกรรม</span>
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* ตารางรายละเอียดรายสัปดาห์ */}
-        <div className="bg-white rounded-xl shadow-sm border overflow-hidden">
-          <div className="p-6 border-b border-gray-200">
-            <h2 className="text-lg font-bold text-gray-800 flex items-center gap-2">
-              <Calendar className="w-5 h-5 text-green-600" />
-              รายละเอียดรายสัปดาห์
-            </h2>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="bg-gray-50 border-b border-gray-200">
-                <tr>
-                  <th className="px-4 py-3 text-left text-sm font-semibold text-gray-700">สัปดาห์</th>
-                  <th className="px-4 py-3 text-left text-sm font-semibold text-gray-700">ช่วงวันที่</th>
-                  <th className="px-4 py-3 text-center text-sm font-semibold text-gray-700">วันที่บันทึก</th>
-                  <th className="px-4 py-3 text-center text-sm font-semibold text-gray-700">กิจกรรมทั้งหมด</th>
-                  <th className="px-4 py-3 text-center text-sm font-semibold text-gray-700">ทำสำเร็จ</th>
-                  <th className="px-4 py-3 text-center text-sm font-semibold text-gray-700">อัตราสำเร็จ</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-200">
-                {weeklyStats.map((stat) => (
-                  <tr key={`${stat.year}-W${stat.week}`} className="hover:bg-gray-50">
-                    <td className="px-4 py-3 text-sm font-medium text-gray-800">
-                      สัปดาห์ {stat.week}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-gray-600">
-                      {formatThaiDate(stat.startDate)} - {formatThaiDate(stat.endDate)}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-center">
-                      <span className="px-2 py-1 bg-blue-100 text-blue-700 rounded-full text-xs font-bold">
-                        {stat.daysRecorded} วัน
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-center text-gray-700">
-                      {stat.totalActivities}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-center">
-                      <span className="flex items-center justify-center gap-1">
-                        <CheckCircle2 className="w-4 h-4 text-green-500" />
-                        {stat.completedActivities}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-center">
-                      <span className={`px-2 py-1 rounded-full text-xs font-bold ${
-                        stat.successRate >= 80 ? 'bg-green-100 text-green-700' :
-                        stat.successRate >= 50 ? 'bg-yellow-100 text-yellow-700' :
-                        'bg-red-100 text-red-700'
-                      }`}>
-                        {stat.successRate}%
-                      </span>
-                    </td>
+        {weeklyStats.length > 0 && (
+          <div className="bg-white rounded-xl shadow-sm border overflow-hidden">
+            <div className="p-6 border-b border-gray-200">
+              <h2 className="text-lg font-bold text-gray-800 flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-green-600" />
+                รายละเอียดรายสัปดาห์ (ทั้งหมด {weeklyStats.length} สัปดาห์)
+              </h2>
+            </div>
+            <div className="overflow-x-auto max-h-96 overflow-y-auto">
+              <table className="w-full">
+                <thead className="bg-gray-50 border-b border-gray-200 sticky top-0">
+                  <tr>
+                    <th className="px-4 py-3 text-left text-sm font-semibold text-gray-700">สัปดาห์</th>
+                    <th className="px-4 py-3 text-left text-sm font-semibold text-gray-700">ช่วงวันที่</th>
+                    <th className="px-4 py-3 text-center text-sm font-semibold text-gray-700">วันที่บันทึก</th>
+                    <th className="px-4 py-3 text-center text-sm font-semibold text-gray-700">กิจกรรมทั้งหมด</th>
+                    <th className="px-4 py-3 text-center text-sm font-semibold text-gray-700">ทำสำเร็จ</th>
+                    <th className="px-4 py-3 text-center text-sm font-semibold text-gray-700">อัตราสำเร็จ</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-gray-200">
+                  {weeklyStats.map((stat) => (
+                    <tr key={`${stat.year}-W${stat.week}`} className="hover:bg-gray-50">
+                      <td className="px-4 py-3 text-sm font-medium text-gray-800">
+                        สัปดาห์ {stat.week}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-600">
+                        {formatThaiDate(stat.startDate)} - {formatThaiDate(stat.endDate)}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-center">
+                        <span className="px-2 py-1 bg-blue-100 text-blue-700 rounded-full text-xs font-bold">
+                          {stat.daysRecorded} วัน
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-sm text-center text-gray-700">
+                        {stat.totalActivities}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-center">
+                        <span className="flex items-center justify-center gap-1">
+                          <CheckCircle2 className="w-4 h-4 text-green-500" />
+                          {stat.completedActivities}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-sm text-center">
+                        <span className={`px-2 py-1 rounded-full text-xs font-bold ${
+                          stat.successRate >= 80 ? 'bg-green-100 text-green-700' :
+                          stat.successRate >= 50 ? 'bg-yellow-100 text-yellow-700' :
+                          'bg-red-100 text-red-700'
+                        }`}>
+                          {stat.successRate}%
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
+        )}
+
+        {/* ไม่มีข้อมูล */}
+        {weeklyStats.length === 0 && (
+          <div className="text-center py-12 bg-white rounded-xl border border-dashed">
+            <AlertCircle className="w-12 h-12 mx-auto mb-3 text-gray-300" />
+            <p className="text-gray-500">ยังไม่มีข้อมูลการบันทึกกิจกรรม</p>
+          </div>
+        )}
 
         {/* ปุ่มดูย้อนหลังรายวัน */}
         <div className="flex justify-center">
