@@ -1,7 +1,8 @@
 // app/admin/patients/[id]/oneday/page.tsx
 // ✅ v10 — 24 ธ.ค. 2569: ย้ายบันทึกไป API route (service role ข้าม RLS)
+//    สาเหตุ: ระบบ login ด้วย id_card (ไม่ใช่ Supabase Auth) → auth.uid() = null → RLS fail
+//    วิธี: POST /api/admin/oneday-records → server ใช้ service role → delete+insert ได้
 //    + debug log ละเอียดทุกขั้นตอน (client + server)
-//    + alert แสดง error ชัดเจนพร้อมแนะนำวิธีแก้
 //    + คงฟีเจอร์เดิม: ปุ่ม ✏️ บันทึก 7 วัน, modal, pre-check, ยืนวันที่, reload
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
@@ -85,7 +86,7 @@ function OneDayContent() {
   }, [router]);
 
   // ============================================================
-  // 📥 loadData — โหลดข้อมูลทั้งหมดจาก DB
+  // 📥 loadData — โหลดข้อมูลทั้งหมดจาก DB (อ่านผ่าน RLS ได้ เพราะ SELECT policy เปิด)
   // ============================================================
   const loadData = useCallback(async () => {
     if (!user || !patientId) return;
@@ -201,7 +202,7 @@ function OneDayContent() {
   };
 
   // ============================================================
-  // ✏️ เปิด Modal บันทึก
+  // ✏️ เปิด Modal บันทึก (pre-check ของวันที่ที่กด)
   // ============================================================
   const openRecordModal = (dateStr: string) => {
     setRecordDate(dateStr);
@@ -233,6 +234,7 @@ function OneDayContent() {
     try {
       debugLogs.push(`[Client] เริ่มบันทึก: date=${recordDate}, activities=${checkedActivities.size}`);
       debugLogs.push(`[Client] patientId=${patientId}, userId=${user?.id}, role=${user?.role}`);
+      console.log('📝 [saveRecord] Logs:', debugLogs);
 
       const res = await fetch('/api/admin/oneday-records', {
         method: 'POST',
@@ -247,7 +249,12 @@ function OneDayContent() {
 
       debugLogs.push(`[Client] HTTP status: ${res.status}`);
       const data = await res.json();
-      debugLogs.push(`[Client] response: ${JSON.stringify(data).slice(0, 200)}`);
+      debugLogs.push(`[Client] response: ${JSON.stringify(data).slice(0, 300)}`);
+
+      // ✅ แสดง server logs ใน console ด้วย (จาก API)
+      if (data.logs && Array.isArray(data.logs)) {
+        console.log('📡 [saveRecord] Server logs:', data.logs);
+      }
 
       if (!res.ok || !data.success) {
         const errMsg = data.error || 'บันทึกไม่สำเร็จ';
@@ -260,14 +267,14 @@ function OneDayContent() {
       debugLogs.push(`[Client] ✅ สำเร็จ: deleted=${data.deleted}, inserted=${data.inserted}`);
       console.log('✅ [saveRecord] Logs:', debugLogs);
 
-      // Reload ข้อมูลทั้งหมด
+      // Reload ข้อมูลทั้งหมดจาก DB
       await loadData();
       setSelectedDate(recordDate);
       setShowRecordModal(false);
       setRecordDate('');
       setCheckedActivities(new Set());
 
-      alert(`✅ บันทึกกิจกรรมวันที่ ${formatThaiDate(recordDate)} สำเร็จ!\n\nจำนวน: ${checkedActivities.size} รายการ`);
+      alert(`✅ บันทึกกิจกรรมวันที่ ${formatThaiDate(recordDate)} สำเร็จ!\n\nจำนวน: ${checkedActivities.size} รายการ\n\n(ตรวจสอบ: F5 แล้วข้อมูลต้องยังอยู่)`);
     } catch (e: any) {
       debugLogs.push(`[Client] ❌ exception: ${e?.message || String(e)}`);
       console.error('❌ [saveRecord]', e, '\nLogs:', debugLogs);
