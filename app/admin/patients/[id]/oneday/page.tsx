@@ -1,8 +1,8 @@
 // app/admin/patients/[id]/oneday/page.tsx
-// ✅ v7 — 24 ธ.ค. 2569: แก้บั๊ก "ติ๊กทุกช่อง" + "ข้อมูลไม่ตรงวัน"
-//    - หลังบันทึก: reload ข้อมูลทั้งหมดจาก DB (ไม่ merge state)
-//    - ยืน selectedDate = recordDate ก่อน reload → UI แสดงวันที่ที่บันทึก + ข้อมูลสด
-//    - ใช้ initialDateDoneRef → loadData() ไม่บังคับเปลี่ยน selectedDate หลัง initial
+// ✅ v8 — 24 ธ.ค. 2569: ใช้ delete+insert โดยตรง (ไม่ต้อง upsert)
+//    - ทำงานได้กับ RLS ปัจจุบัน (มีแค่ DELETE policy สำหรับ staff)
+//    - ไม่ต้องพึ่ง UPDATE policy
+//    - คงฟีเจอร์ v7: ปุ่ม ✏️ บันทึก 7 วัน, modal ติ๊ก, pre-check, ยืนวันที่, reload
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -66,7 +66,7 @@ function OneDayContent() {
   const [errorDetail, setErrorDetail] = useState('');
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
-  // ✅ v7: ref — ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว
+  // ✅ v8: ref — ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว
   const initialDateDoneRef = useRef(false);
 
   // Modal บันทึก
@@ -85,7 +85,7 @@ function OneDayContent() {
   }, [router]);
 
   // ============================================================
-  // 📥 loadData — โหลดข้อมูลทั้งหมดจาก DB (เรียกเมื่อต้องการ refresh)
+  // 📥 loadData — โหลดข้อมูลทั้งหมดจาก DB
   // ============================================================
   const loadData = useCallback(async () => {
     if (!user || !patientId) return;
@@ -136,8 +136,7 @@ function OneDayContent() {
       if (e3) console.warn('[OneDay] records error:', e3.message);
       setRecords(recData || []);
 
-      // ✅ v7: ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว
-      //    (หลังบันทึก → loadData() จะไม่เปลี่ยน selectedDate)
+      // ✅ v8: ตั้ง selectedDate เฉพาะ initial load ครั้งเดียว
       if (!initialDateDoneRef.current) {
         if (recData && recData.length > 0) {
           setSelectedDate(recData[0].record_date);
@@ -202,11 +201,11 @@ function OneDayContent() {
   };
 
   // ============================================================
-  // ✏️ เปิด Modal บันทึก (pre-check ของวันที่ที่กด)
+  // ✏️ เปิด Modal บันทึก
   // ============================================================
   const openRecordModal = (dateStr: string) => {
     setRecordDate(dateStr);
-    // ✅ v7: ยืน selectedDate ตามวันที่ที่จะบันทึก
+    // ✅ v8: ยืน selectedDate ตามวันที่ที่จะบันทึก
     setSelectedDate(dateStr);
     const dayRecords = records.filter(r => r.record_date === dateStr && r.is_completed);
     const checked = new Set(dayRecords.map(r => r.activity_id));
@@ -224,77 +223,67 @@ function OneDayContent() {
   };
 
   // ============================================================
-  // ✅ v7: handleSaveRecord — reload ข้อมูลทั้งหมดจาก DB หลังบันทึก
-  //    แก้บั๊ก "ติ๊กทุกช่อง" + "ข้อมูลไม่ตรงวัน"
+  // ✅ v8: handleSaveRecord — delete ทั้งวัน + insert ใหม่โดยตรง
+  //    (ไม่ต้อง upsert → ไม่ต้องพึ่ง UPDATE policy)
   // ============================================================
   const handleSaveRecord = async () => {
     if (!recordDate) return;
     setSavingRecord(true);
     try {
-      // ขั้น 1: โหลด records เดิมของวันที่ที่เลือก
-      const { data: existing, error: e1 } = await supabase
+      console.log('📝 [saveRecord] เริ่มบันทึกวันที่:', recordDate);
+      console.log('📝 [saveRecord] จำนวนที่ติ๊ก:', checkedActivities.size);
+
+      // ขั้น 1: ลบ records ทั้งหมดของวันนั้น (RLS อนุญาต DELETE สำหรับ staff แล้ว)
+      console.log('🗑️ [saveRecord] ขั้น 1: ลบ records เดิมของวันที่', recordDate);
+      const { error: deleteError } = await supabase
         .from('records')
-        .select('id, activity_id')
+        .delete()
         .eq('user_id', patientId)
         .eq('record_date', recordDate);
-      if (e1) throw new Error('โหลดข้อมูลเดิมไม่สำเร็จ: ' + e1.message);
-
-      // ขั้น 2: ลบเฉพาะรายการที่ "ไม่ได้ติ๊ก"
-      const toDelete = (existing || []).filter(r => !checkedActivities.has(r.activity_id));
-      if (toDelete.length > 0) {
-        const { error: e2 } = await supabase
-          .from('records')
-          .delete()
-          .in('id', toDelete.map(r => r.id));
-        if (e2) throw new Error('ลบรายการเดิมไม่สำเร็จ: ' + e2.message);
+      
+      if (deleteError) {
+        console.error('❌ [saveRecord] Delete error:', deleteError);
+        throw new Error(`ลบข้อมูลเดิมไม่สำเร็จ: ${deleteError.message}\n\nอาจเป็นเพราะ RLS policy ไม่อนุญาตให้ admin ลบ records ของผู้ป่วย`);
       }
+      console.log('✅ [saveRecord] ลบสำเร็จ');
 
-      // ขั้น 3: upsert รายการที่ติ๊ก
-      const now = new Date().toISOString();
-      const toSave = Array.from(checkedActivities).map(actId => ({
-        user_id: patientId,
-        activity_id: actId,
-        record_date: recordDate,
-        is_completed: true,
-        notes: null,
-        created_at: now,
-        updated_at: now,
-      }));
+      // ขั้น 2: Insert records ใหม่ (เฉพาะที่ติ๊ก) — RLS อนุญาต INSERT สำหรับ anon แล้ว
+      if (checkedActivities.size > 0) {
+        console.log('➕ [saveRecord] ขั้น 2: Insert records ใหม่');
+        const now = new Date().toISOString();
+        const newRecords = Array.from(checkedActivities).map(actId => ({
+          user_id: patientId,
+          activity_id: actId,
+          record_date: recordDate,
+          is_completed: true,
+          notes: null,
+          created_at: now,
+          updated_at: now,
+        }));
 
-      if (toSave.length > 0) {
-        const { error: upErr } = await supabase
+        const { error: insertError } = await supabase
           .from('records')
-          .upsert(toSave, { onConflict: 'user_id,activity_id,record_date' });
-
-        // fallback: ถ้า RLS ไม่อนุญาต update → delete + insert
-        if (upErr) {
-          console.warn('[OneDay] upsert failed, trying delete+insert fallback:', upErr.message);
-          const { error: dErr } = await supabase
-            .from('records')
-            .delete()
-            .eq('user_id', patientId)
-            .eq('record_date', recordDate)
-            .in('activity_id', Array.from(checkedActivities));
-          if (dErr) throw new Error('บันทึกไม่สำเร็จ: ' + upErr.message);
-
-          const { error: iErr } = await supabase
-            .from('records')
-            .insert(toSave);
-          if (iErr) throw new Error('บันทึกไม่สำเร็จ: ' + iErr.message);
+          .insert(newRecords);
+        
+        if (insertError) {
+          console.error('❌ [saveRecord] Insert error:', insertError);
+          throw new Error(`บันทึกข้อมูลใหม่ไม่สำเร็จ: ${insertError.message}`);
         }
+        console.log('✅ [saveRecord] Insert สำเร็จ', newRecords.length, 'รายการ');
       }
 
-      // ✅ v7: ยืนวันที่ที่บันทึกก่อน reload → UI จะแสดงวันที่ที่บันทึก
-      setSelectedDate(recordDate);
-
-      // ✅ v7: reload ข้อมูลทั้งหมดจาก DB (ไม่ merge state)
+      // ขั้น 3: Reload ข้อมูลทั้งหมด
+      console.log('🔄 [saveRecord] ขั้น 3: Reload ข้อมูล');
       await loadData();
+
+      // ✅ v8: ยืน selectedDate = วันที่ที่บันทึก
+      setSelectedDate(recordDate);
 
       setShowRecordModal(false);
       setRecordDate('');
       setCheckedActivities(new Set());
 
-      // ✅ v7: แสดง confirmation
+      // ✅ v8: alert ยืนยัน
       alert(`✅ บันทึกกิจกรรมวันที่ ${formatThaiDate(recordDate)} สำเร็จ!\n\nจำนวน: ${checkedActivities.size} รายการ`);
     } catch (e: any) {
       console.error('❌ [saveRecord]', e);
