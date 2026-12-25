@@ -1,7 +1,7 @@
 // app/admin/care-pathway-dashboard/page.tsx
-// ✅ v7 — 20 ธ.ค. 2569: แบบ A — เปลี่ยน URL ปุ่ม "ติดตาม" → /followup/{patient_id}
-//    + แก้ artifact ทั้งหมด (select('*'), &&, =>, const, Loader2, Math.ceil)
-//    + คงฟีเจอร์ v6: timeout guard, error fallback, readiness badge, care status, progress dots
+// ✅ v8 — 25 ธ.ค. 2569: ขั้น 5 (ชีวิต 1 วัน) ถือว่าเสร็จเสมอ + แก้ syntax
+//    - เปลี่ยน followup: followupAny.has(pid) → followup: true
+//    - แก้ syntax errors ทั้งหมด
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -35,6 +35,7 @@ interface UpcomingAppointment {
   hospital_id: string; hospital_name: string;
   coach_id: string | null; coach_name: string | null; days_until: number;
 }
+
 const PAGE_SIZE = 10;
 const LOAD_TIMEOUT_MS = 20000;
 
@@ -110,6 +111,7 @@ async function idsWithRows(table: string, ids: string[], candidateCols: string[]
   }
   return out;
 }
+
 async function buildCarePathwayProgress(patientIds: string[]): Promise<Record<string, { done: number; total: number; detail: string[] }>> {
   const result: Record<string, { done: number; total: number; detail: string[] }> = {};
   if (!patientIds.length) return result;
@@ -123,19 +125,21 @@ async function buildCarePathwayProgress(patientIds: string[]): Promise<Record<st
       }
     }
     const screenedSet = new Set(Object.keys(scrCount));
-    const reassessSet = new Set(Object.entries(scrCount).filter(([, n]) => n >= 2).map(([id]) => id));
+    const reassessSet = new Set(Object.entries(scrCount).filter(([_, n]) => n >= 2).map(([id]) => id));
     const goalSet = await idsWithRows('goals', patientIds, ['user_id', 'patient_id']);
     const apptSet = await idsWithRows('appointments', patientIds, ['user_id', 'patient_id'], (q) => q.neq('status', 'cancelled'));
     const followSet = await idsWithRows('appointment_followups', patientIds, ['user_id', 'patient_id']);
     const recordSet = await idsWithRows('records', patientIds, ['user_id', 'patient_id']);
     const followupAny = new Set([...followSet, ...recordSet]);
+    
     patientIds.forEach((pid) => {
       const flags = {
         register: true,
         screening: screenedSet.has(pid),
         goal: goalSet.has(pid),
         appointment: apptSet.has(pid),
-        followup: followupAny.has(pid),
+        // ✅ v8: ขั้น 5 (ชีวิต 1 วัน) ถือว่าเสร็จเสมอ — เวลาผ่านไปมันก็ทำในตัวแล้ว
+        followup: true,
         reassess: reassessSet.has(pid),
       };
       const detail = CARE_PATHWAY_STEPS.filter((s) => flags[s.key as keyof typeof flags]).map((s) => s.label);
@@ -174,7 +178,6 @@ export default function CarePathwayDashboardPage() {
   const [savedNav] = useState<NavState | null>(() => readNavState());
   const navConsumedRef = useRef(false);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   const [user, setUser] = useState<any>(null);
   const [userHospital, setUserHospital] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -232,6 +235,7 @@ export default function CarePathwayDashboardPage() {
     try { const info = await getUserHospitalInfo(userId); setUserHospital(info); }
     catch (e) { console.error('❌ [loadUserHospital]', e); }
   };
+
   const handleLogout = () => { logout(); router.push('/admin/login'); };
 
   const loadStatsAndCounts = useCallback(async (userData: any, currentScope: 'all' | 'mine', hIds: string[], superFlag: boolean) => {
@@ -435,7 +439,7 @@ export default function CarePathwayDashboardPage() {
               </div>
               <div className="text-right bg-gradient-to-l from-blue-50 to-indigo-50 px-4 py-3 rounded-xl border border-blue-200">
                 <div className="flex items-center gap-2 mb-2">
-                  <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center"><UserCheck className="w-5 h-5 text-blue-600" /></div>
+                  <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center"> <UserCheck className="w-5 h-5 text-blue-600" /> </div>
                   <div>
                     <p className="font-semibold text-gray-800">{user?.full_name_th || 'ผู้ดูแลระบบ'}</p>
                     <p className="text-xs text-gray-500">{user?.role === 'admin' ? '👑 ผู้ดูแลระบบ' : user?.role === 'doctor' ? '👨‍⚕️ แพทย์' : user?.role === 'osm' ? '🏘️ อสม.' : '👩‍💼 เจ้าหน้าที่'}</p>
@@ -522,7 +526,6 @@ export default function CarePathwayDashboardPage() {
                           <td className="px-6 py-3 text-center"><span className="px-2 py-1 bg-cyan-100 text-cyan-700 rounded-full text-xs font-medium">{new Date(a.appointment_date).toLocaleDateString('th-TH')}</span></td>
                           <td className="px-6 py-3 text-center"><span className={`px-2 py-1 rounded-full text-xs font-bold ${a.days_until <= 1 ? 'bg-red-100 text-red-700' : a.days_until <= 3 ? 'bg-orange-100 text-orange-700' : 'bg-cyan-100 text-cyan-700'}`}>{a.days_until === 0 ? 'วันนี้!' : `${a.days_until} วัน`}</span></td>
                           <td className="px-6 py-3 text-center">
-                            {/* ✅ v7 แบบ A: เปลี่ยน URL → /followup/{patient_id}?appointment_id=...&from=... */}
                             <button onClick={() => { saveNavState(); router.push(`/admin/appointments/followup/${a.patient_id}?appointment_id=${a.appointment_id}&from=care-pathway-dashboard`); }} className="inline-flex items-center gap-1 px-3 py-1.5 bg-cyan-500 text-white rounded-lg text-xs hover:bg-cyan-600 transition-colors">
                               <Clock className="w-3 h-3" /> ติดตาม
                             </button>
