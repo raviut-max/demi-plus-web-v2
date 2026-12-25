@@ -1,9 +1,9 @@
 // app/admin/patients/[id]/care-pathway/page.tsx
-// ✅ v11 — 25 ธ.ค. 2569: ขั้น 5 (ชีวิต 1 วัน) นับว่าทำแล้วเสมอ (doneFlags = true)
-//    เหตุผล: เวลาผ่านไป = ทำแล้วโดยธรรมชาติ ไม่ต้องรอการบันทึกจากมือถือ
-//    + คง v10: ปุ่มข้อ 5 → "ดูสรุปชีวิตในสัปดาห์" (/weekly-summary) + "ดูย้อนหลังรายวัน" (/oneday)
-//    + คง v9: ขั้น 6 = "การติดตามผล" + actionUrl มี ?patient_id=${p}
-//    + คง v8: สลับข้อ 3 (ทดลองทำ) ↔ ข้อ 5 (ชีวิต 1 วัน)
+// ✅ v12 — 25 ธ.ค. 2569: Phase 1 Lifestyle — ข้อ 3 = "รู้จักชีวิตของผู้รับบริการ"
+//    - ดึง lifestyle_sessions → แสดงสถานะ (submitted/reviewed/agreed)
+//    - doneFlags[2] = lifestyleStatus === 'agreed' (เสร็จเมื่อมีข้อตกลงร่วมกัน)
+//    - URL ข้อ 3 → /admin/patients/[id]/lifestyle
+//    - คง v11: ข้อ 5 (ชีวิต 1 วัน) นับว่าทำแล้วเสมอ + ปุ่ม weekly-summary
 'use client';
 import { useEffect, useState, useCallback, Suspense } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -81,7 +81,7 @@ interface CareStage {
 }
 
 // ============================================================
-// 🗺️ STAGE_META
+// 🗺️ STAGE_META — ✅ v12: ข้อ 3 = "รู้จักชีวิตของผู้รับบริการ"
 // ============================================================
 const STAGE_META = [
   {
@@ -102,14 +102,15 @@ const STAGE_META = [
     historyLabel: 'ดูความฝันของฉัน',
     historyUrl: (p: string) => `/admin/patients/${p}/dream`,
   },
+  // ✅ v12: ข้อ 3 = "รู้จักชีวิตของผู้รับบริการ" (Lifestyle Phase 1)
   {
-    id: 'trial', no: 3, title: 'ทดลองทำ',
-    description: 'ประวัติการทำตามเป้าหมาย — บันทึกกิจกรรมรายวัน (ทำได้/ไม่ได้ + หมายเหตุ)',
-    icon: History,
-    actionLabel: 'ดูบันทึกกิจกรรม',
-    actionUrl: (p: string) => `/admin/patients/${p}/goals?from=care-pathway`,
-    historyLabel: 'ดูประวัติการทำ',
-    historyUrl: (p: string) => `/admin/patients/${p}/goals?from=care-pathway`,
+    id: 'trial', no: 3, title: 'รู้จักชีวิตของผู้รับบริการ',
+    description: 'อสม. บันทึกวิถีชีวิต + โอกาสปรับพฤติกรรม → จนท. ทบทวน → ยืนยันข้อตกลงร่วมกัน',
+    icon: Users,
+    actionLabel: 'เปิดตารางชีวิตของฉัน',
+    actionUrl: (p: string) => `/admin/patients/${p}/lifestyle?from=care-pathway`,
+    historyLabel: 'ดูบันทึกตารางชีวิต',
+    historyUrl: (p: string) => `/admin/patients/${p}/lifestyle?from=care-pathway`,
   },
   {
     id: 'goals', no: 4, title: 'เป้าหมายและแผนสุขภาพ',
@@ -120,6 +121,7 @@ const STAGE_META = [
     historyLabel: 'ดูประวัติเป้าหมาย',
     historyUrl: (p: string) => `/admin/patients/${p}/goals?from=care-pathway`,
   },
+  // ✅ v11: ข้อ 5 = "ชีวิต 1 วันของฉัน" — นับว่าทำแล้วเสมอ
   {
     id: 'oneday', no: 5, title: 'ชีวิต 1 วันของฉัน',
     description: 'สรุปกิจวัตรรายวันที่ผู้รับบริการบันทึก แยกตามระดับความพร้อม (ระดับ 2/3 หรือ 4)',
@@ -146,16 +148,19 @@ const STATUS_UI: Record<StageStatus, { label: string; badge: string; circle: str
 };
 
 // ============================================================
-// 🏗️ buildStages — ✅ v11: ขั้น 5 (oneday) นับว่าทำแล้วเสมอ
+// 🏗️ buildStages — ✅ v12: เพิ่ม lifestyleStatus + lifestyleDate
 // ============================================================
 function buildStages(
   screenings: any[],
   dreams: any[],
   goals: any[],
   records: any[],
-  followups: any[]
+  followups: any[],
+  lifestyleStatus?: string,
+  lifestyleDate?: string
 ): CareStage[] {
   const uniqueDays = new Set(records.map(r => (r.record_date || '').slice(0, 10)).filter(Boolean)).size;
+  
   const eventsByStage: Record<string, PathEvent[]> = {
     self: screenings.map((s, i) => ({
       key: `scr-${s.id ?? i}`,
@@ -173,6 +178,15 @@ function buildStages(
         d.method === 'paper' ? `📷 แบบกระดาษ ${d.image_urls?.length || 0} รูป` : '🅰️ ออนไลน์',
       ].filter(Boolean).join(' | ') || '-',
     })),
+    // ✅ v12: ข้อ 3 ใช้ lifestyleStatus
+    trial: lifestyleStatus ? [{
+      key: 'lifestyle-status',
+      date: lifestyleDate || null,
+      title: lifestyleStatus === 'agreed' ? 'มีข้อตกลงร่วมกันแล้ว' :
+             lifestyleStatus === 'reviewed' ? 'จนท. เสนอแล้ว — รอผู้รับบริการยืนยัน' :
+             'อสม. ส่งแล้ว — รอเจ้าหน้าที่ทบทวน',
+      detail: 'กดปุ่มด้านล่างเพื่อดู/ทบทวนตารางชีวิต',
+    }] : [],
     oneday: uniqueDays > 0 ? [{
       key: 'oneday-summary',
       date: records[0]?.record_date || null,
@@ -199,34 +213,6 @@ function buildStages(
           ].filter(Boolean).join(' | ') || '-',
         }));
     })(),
-    trial: (() => {
-      const byDate = new Map<string, any[]>();
-      records.forEach(r => {
-        const d = (r.record_date || '').slice(0, 10);
-        if (!d) return;
-        if (!byDate.has(d)) byDate.set(d, []);
-        byDate.get(d)!.push(r);
-      });
-      return Array.from(byDate.entries())
-        .sort(([a], [b]) => b.localeCompare(a))
-        .slice(0, 14)
-        .map(([date, list]) => {
-          const done = list.filter(r => r.is_completed);
-          const notDone = list.filter(r => !r.is_completed);
-          const nameOf = (r: any) => r.activities?.activity_name_th || r.goal_name_th || r.goal_name || '-';
-          const notes = list.map(r => r.notes).filter(Boolean).join(' / ');
-          return {
-            key: `rec-${date}`,
-            date,
-            title: `ทำกิจกรรม ${done.length}/${list.length} รายการ`,
-            detail: [
-              done.length > 0 ? `✓ ${done.map(nameOf).join(', ')}` : '',
-              notDone.length > 0 ? `✗ ${notDone.map(nameOf).join(', ')}` : '',
-              notes ? `📝 ${notes}` : '',
-            ].filter(Boolean).join('  |  ') || '-',
-          };
-        });
-    })(),
     follow: followups.map((f, i, arr) => {
       const no = arr.length - i;
       const bp = (f.blood_pressure_sys && f.blood_pressure_dia) ? `${f.blood_pressure_sys}/${f.blood_pressure_dia}` : null;
@@ -244,12 +230,13 @@ function buildStages(
       };
     }),
   };
+  
   const doneFlags = [
     screenings.length > 0,
     dreams.some(d => d.status === 'active'),
-    uniqueDays > 0,
+    lifestyleStatus === 'agreed',  // ✅ v12: ข้อ 3 เสร็จเมื่อมีข้อตกลงร่วมกัน
     goals.length > 0,
-    true,                    // ✅ v11: ขั้น 5 (ชีวิต 1 วัน) นับว่าทำแล้วเสมอ — เวลาผ่านไป = ทำแล้ว
+    true,                          // ✅ v11: ข้อ 5 นับว่าทำแล้วเสมอ
     followups.length > 0,
   ];
   const firstIncomplete = doneFlags.indexOf(false);
@@ -329,7 +316,8 @@ function CarePathwayContent() {
           return;
         }
       }
-      const [hospRes, uRes, coachRes, scrRes, drmRes, goalsRes, recRes, fuRes] = await Promise.all([
+      // ✅ v12: เพิ่ม query lifestyle_sessions
+      const [hospRes, uRes, coachRes, scrRes, drmRes, goalsRes, recRes, fuRes, lifestyleRes] = await Promise.all([
         prof.hospital_id
           ? supabase.from('hospitals').select('id, name, type').eq('id', prof.hospital_id).maybeSingle()
           : Promise.resolve({ data: null, error: null } as any),
@@ -365,11 +353,19 @@ function CarePathwayContent() {
           .eq('user_id', patientId)
           .order('followup_date', { ascending: false })
           .limit(30),
+        // ✅ v12: lifestyle_sessions — ล่าสุด 1 session
+        supabase.from('lifestyle_sessions')
+          .select('status, created_at')
+          .eq('user_id', patientId)
+          .order('created_at', { ascending: false })
+          .limit(1),
       ]);
       if (drmRes.error) console.warn('[CarePathway] patient_dreams:', drmRes.error.message);
       if (goalsRes.error) console.warn('[CarePathway] goals:', goalsRes.error.message);
       if (recRes.error) console.warn('[CarePathway] records:', recRes.error.message);
       if (fuRes.error) console.warn('[CarePathway] appointment_followups:', fuRes.error.message);
+      if (lifestyleRes.error) console.warn('[CarePathway] lifestyle_sessions:', lifestyleRes.error.message);
+      
       setRecords(recRes.data || []);
       const p = {
         ...prof,
@@ -378,12 +374,17 @@ function CarePathwayContent() {
         coach_name: coachRes.data?.full_name_th || '-',
       };
       setPatient(p);
+      
+      // ✅ v12: ส่ง lifestyleStatus + lifestyleDate เข้า buildStages
+      const ls = lifestyleRes.data?.[0];
       const built = buildStages(
         scrRes.data || [],
         drmRes.data || [],
         goalsRes.data || [],
         recRes.data || [],
-        fuRes.data || []
+        fuRes.data || [],
+        ls?.status,
+        ls?.created_at
       );
       setStages(built);
       setExpanded(built.filter(s => s.status !== 'pending').map(s => s.id));
@@ -551,9 +552,9 @@ function CarePathwayContent() {
                           <span className="px-2 py-0.5 bg-white border border-gray-200 rounded-full text-[11px] text-gray-600">
                             {stage.id === 'self' ? `ทำแบบประเมินแล้ว ${stage.events.length} ครั้ง` :
                              stage.id === 'dream' ? `บันทึกความฝัน ${stage.events.length} ครั้ง` :
+                             stage.id === 'trial' ? stage.events[0].title :
                              stage.id === 'oneday' ? `บันทึกแล้ว ${uniqueDays} วัน` :
                              stage.id === 'goals' ? `${stage.events.length} รอบเป้าหมาย` :
-                             stage.id === 'trial' ? `บันทึกแล้ว ${stage.events.length} วัน` :
                              stage.id === 'follow' ? `ตามผลแล้ว ${stage.events.length} ครั้ง` :
                              `${stage.events.length} รายการ`}
                           </span>
@@ -598,7 +599,7 @@ function CarePathwayContent() {
                       {stage.events.length === 0 ? (
                         <p className="text-sm text-gray-400 italic mb-3">
                           {stage.id === 'trial'
-                            ? '— ยังไม่มีบันทึกกิจกรรมรายวัน (ผู้รับบริการยังไม่ได้ทำจากมือถือ) —'
+                            ? '— ยังไม่มีบันทึกตารางชีวิต (อสม. ยังไม่ได้บันทึก) —'
                             : stage.id === 'oneday'
                               ? '— นับว่าทำแล้วตามเวลาที่ผ่านไป (ยังไม่มีบันทึกกิจกรรมรายวัน) —'
                               : stage.id === 'follow'
@@ -654,10 +655,8 @@ export default function CarePathwayPage() {
   return (
     <Suspense fallback={
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="text-center">
-          <Loader2 className="w-12 h-12 animate-spin text-blue-500 mx-auto mb-4" />
-          <p className="text-gray-600">กำลังโหลด...</p>
-        </div>
+        <Loader2 className="w-12 h-12 animate-spin text-blue-500 mx-auto mb-4" />
+        <p className="text-gray-600">กำลังโหลด...</p>
       </div>
     }>
       <CarePathwayContent />
