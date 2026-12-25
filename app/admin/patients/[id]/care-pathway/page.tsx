@@ -654,5 +654,5 @@ export default function CarePathwayPage() {
     }>
       <CarePathwayContent />
     </Suspense>
-  );
+ );
 }
