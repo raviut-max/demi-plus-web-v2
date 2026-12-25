@@ -1,9 +1,8 @@
 // app/admin/patients/[id]/goals/page.tsx
-// ✅ v2 — 15 ธ.ค. 2569: ฉบับใช้งานจริง (build ผ่าน 100%)
-// ✅ เปลี่ยนคำตามเอกสาร: ผู้ป่วย→ผู้รับบริการ, PAM Level→ระดับความพร้อม
-// ✅ Override ข้อความกิจกรรมตามเอกสาร (คาร์บ/โปรตีน/น้ำ/HIIT/นอน)
-// ✅ ใช้ activity_code จริงจาก DB
-// ✅ ปุ่ม "กลับ Care Pathway" ท้ายหน้า
+// ✅ v2.1 — 26 ธ.ค. 2569: เพิ่มตัวเลือก "0 วัน (ยังจะไม่ทำ)" ในช่องเลือกวัน/สัปดาห์
+//    - option 0..7 (0 = ยังจะไม่ทำ) ทั้ง 4 หมวด
+//    - แก้ currentDays ใช้ ?? แทน || (กันค่า 0 ถูกมองเป็น falsy แล้วเด้งกลับ default)
+//    - ส่วนอื่นคงเดิมทั้งหมดจาก v2
 'use client';
 import { useEffect, useState, Suspense } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
@@ -112,13 +111,13 @@ const ACTIVITY_TEXT: Record<string, { name_th?: string; description_th?: string;
 const applyText = (a: any) => {
   const o = ACTIVITY_TEXT[a.activity_code]
     || (a.activity_name_th?.includes('ไฮอินเทน') ? ACTIVITY_TEXT.hiit
-       : a.activity_name_th?.includes('คาร์บ') ? ACTIVITY_TEXT.carb_control
-       : a.activity_name_th?.includes('โปรตีน') ? ACTIVITY_TEXT.protein_intake
-       : a.activity_name_th?.includes('น้ำ') ? ACTIVITY_TEXT.water_intake
-       : a.activity_name_th?.includes('นอน') ? ACTIVITY_TEXT.sleep
-       : a.activity_name_th?.includes('เวท') ? ACTIVITY_TEXT.strengthening
-       : a.activity_name_th?.includes('ยืด') ? ACTIVITY_TEXT.stretching
-       : null);
+      : a.activity_name_th?.includes('คาร์บ') ? ACTIVITY_TEXT.carb_control
+      : a.activity_name_th?.includes('โปรตีน') ? ACTIVITY_TEXT.protein_intake
+      : a.activity_name_th?.includes('น้ำ') ? ACTIVITY_TEXT.water_intake
+      : a.activity_name_th?.includes('นอน') ? ACTIVITY_TEXT.sleep
+      : a.activity_name_th?.includes('เวท') ? ACTIVITY_TEXT.strengthening
+      : a.activity_name_th?.includes('ยืด') ? ACTIVITY_TEXT.stretching
+      : null);
   return {
     name: o?.name_th || a.activity_name_th,
     desc: o?.description_th || a.description_th,
@@ -139,7 +138,6 @@ interface Activity {
   unit: string | null;
   sort_order: number;
 }
-
 interface Goal {
   id: string;
   user_id: string;
@@ -156,7 +154,6 @@ interface Goal {
   primary_goal_note?: string;
   weekly_goal_note?: string;
 }
-
 interface UserHospital {
   id: string;
   name: string;
@@ -164,6 +161,10 @@ interface UserHospital {
   parent_id: string | null;
   parent_hospital?: { id: string; name: string };
 }
+
+// ✅ v2.1: ตัวเลือกวัน/สัปดาห์ รวม 0 = ยังจะไม่ทำ
+const DAY_OPTIONS = [0, 1, 2, 3, 4, 5, 6, 7];
+const dayLabel = (d: number) => (d === 0 ? '0 วัน (ยังจะไม่ทำ)' : `${d} วัน`);
 
 function PatientGoalsContent() {
   const router = useRouter();
@@ -196,7 +197,6 @@ function PatientGoalsContent() {
       router.push(`/admin/patients/${patientId}`);
     }
   };
-
   const handleGoHistory = () => {
     router.push(`/admin/goals-history?patient_id=${patientId}&from=patient-goals`);
   };
@@ -386,7 +386,6 @@ function PatientGoalsContent() {
       .eq('is_current', true)
       .gte('created_at', today + 'T00:00:00')
       .lte('created_at', today + 'T23:59:59');
-
     let msg = 'ต้องการบันทึกเป้าหมายรอบใหม่หรือไม่?\n\n';
     if (existingToday && existingToday.length > 0) {
       msg += `⚠️ บันทึกไปแล้ววันนี้ (${existingToday.length} กิจกรรม) — ต้องการบันทึกทับหรือไม่?`;
@@ -394,7 +393,6 @@ function PatientGoalsContent() {
       msg += 'ระบบจะเก็บเป้าหมายเดิมเป็นประวัติ และสร้างเป้าหมายใหม่แทน';
     }
     if (!confirm(msg)) return;
-
     setSaving(true);
     try {
       if (existingToday && existingToday.length > 0) {
@@ -407,7 +405,6 @@ function PatientGoalsContent() {
           .update({ is_current: false, status: 'archived', updated_at: new Date().toISOString() })
           .eq('user_id', patientId).eq('goal_type', 'weekly_activity').eq('is_current', true);
       }
-
       let newRoundNumber: number;
       if (existingToday && existingToday.length > 0) {
         newRoundNumber = existingToday[0].round_number || 1;
@@ -417,7 +414,6 @@ function PatientGoalsContent() {
           .eq('user_id', patientId).eq('goal_type', 'weekly_activity');
         newRoundNumber = new Set(allGoals?.map(g => g.created_at.split('T')[0]) || []).size;
       }
-
       const defaultDays = DEFAULT_DAYS_BY_LEVEL[patientPamLevel] || 5;
       const newGoals = activities.map(activity => {
         const edit = editedGoals[activity.activity_code] || { target_days: defaultDays };
@@ -466,7 +462,6 @@ function PatientGoalsContent() {
       </div>
     );
   }
-
   if (!patientData) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -571,7 +566,7 @@ function PatientGoalsContent() {
                 )}
               </div>
               <p className="text-xs text-blue-600 mt-1">
-                💡 ปรับเปลี่ยนจำนวนวัน/สัปดาห์ แล้วกด "บันทึกเป้าหมายรอบใหม่" เพื่อบันทึกเป็นรอบใหม่
+                💡 ปรับเปลี่ยนจำนวนวัน/สัปดาห์ (เลือก 0 = ยังจะไม่ทำ) แล้วกด "บันทึกเป้าหมายรอบใหม่"
               </p>
             </div>
             {goals.length === 0 && (
@@ -633,7 +628,8 @@ function PatientGoalsContent() {
                 const t = applyText(activity);
                 const defaultDays = DEFAULT_DAYS_BY_LEVEL[patientPamLevel] || 5;
                 const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
-                const currentDays = editedGoals[activity.activity_code]?.target_days || existingGoal?.target_days || defaultDays;
+                // ✅ v2.1: ใช้ ?? กันค่า 0 ถูกมองเป็น falsy
+                const currentDays = editedGoals[activity.activity_code]?.target_days ?? existingGoal?.target_days ?? defaultDays;
                 const isCarb = activity.activity_code === 'carb_control' || activity.activity_code === 'reduce_rice';
                 return (
                   <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
@@ -674,10 +670,11 @@ function PatientGoalsContent() {
                       )}
                       <div>
                         <label className="block text-xs text-gray-500 mb-1">วัน/สัปดาห์</label>
+                        {/* ✅ v2.1: รวม 0 = ยังจะไม่ทำ */}
                         <select value={currentDays}
                           onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
                           className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
-                          {[1, 2, 3, 4, 5, 6, 7].map(day => <option key={day} value={day}>{day} วัน</option>)}
+                          {DAY_OPTIONS.map(day => <option key={day} value={day}>{dayLabel(day)}</option>)}
                         </select>
                       </div>
                     </div>
@@ -697,7 +694,7 @@ function PatientGoalsContent() {
                 const t = applyText(activity);
                 const defaultDays = DEFAULT_DAYS_BY_LEVEL[patientPamLevel] || 5;
                 const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
-                const currentDays = editedGoals[activity.activity_code]?.target_days || existingGoal?.target_days || defaultDays;
+                const currentDays = editedGoals[activity.activity_code]?.target_days ?? existingGoal?.target_days ?? defaultDays;
                 return (
                   <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
                     <div className="flex-1">
@@ -717,7 +714,7 @@ function PatientGoalsContent() {
                         <select value={currentDays}
                           onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
                           className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
-                          {[1, 2, 3, 4, 5, 6, 7].map(day => <option key={day} value={day}>{day} วัน</option>)}
+                          {DAY_OPTIONS.map(day => <option key={day} value={day}>{dayLabel(day)}</option>)}
                         </select>
                       </div>
                     </div>
@@ -737,7 +734,7 @@ function PatientGoalsContent() {
                 const t = applyText(activity);
                 const defaultDays = DEFAULT_DAYS_BY_LEVEL[patientPamLevel] || 5;
                 const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
-                const currentDays = editedGoals[activity.activity_code]?.target_days || existingGoal?.target_days || defaultDays;
+                const currentDays = editedGoals[activity.activity_code]?.target_days ?? existingGoal?.target_days ?? defaultDays;
                 return (
                   <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
                     <div className="flex-1">
@@ -749,7 +746,7 @@ function PatientGoalsContent() {
                       <select value={currentDays}
                         onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
                         className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
-                        {[1, 2, 3, 4, 5, 6, 7].map(day => <option key={day} value={day}>{day} วัน</option>)}
+                        {DAY_OPTIONS.map(day => <option key={day} value={day}>{dayLabel(day)}</option>)}
                       </select>
                     </div>
                   </div>
@@ -768,7 +765,7 @@ function PatientGoalsContent() {
                 const t = applyText(activity);
                 const defaultDays = DEFAULT_DAYS_BY_LEVEL[patientPamLevel] || 5;
                 const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
-                const currentDays = editedGoals[activity.activity_code]?.target_days || existingGoal?.target_days || defaultDays;
+                const currentDays = editedGoals[activity.activity_code]?.target_days ?? existingGoal?.target_days ?? defaultDays;
                 return (
                   <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
                     <div className="flex-1">
@@ -780,7 +777,7 @@ function PatientGoalsContent() {
                       <select value={currentDays}
                         onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
                         className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
-                        {[1, 2, 3, 4, 5, 6, 7].map(day => <option key={day} value={day}>{day} วัน</option>)}
+                        {DAY_OPTIONS.map(day => <option key={day} value={day}>{dayLabel(day)}</option>)}
                       </select>
                     </div>
                   </div>
