@@ -1,8 +1,7 @@
 // app/admin/patients/[id]/goals/page.tsx
-// ✅ v2.1 — 26 ธ.ค. 2569: เพิ่มตัวเลือก "0 วัน (ยังจะไม่ทำ)" ในช่องเลือกวัน/สัปดาห์
-//    - option 0..7 (0 = ยังจะไม่ทำ) ทั้ง 4 หมวด
-//    - แก้ currentDays ใช้ ?? แทน || (กันค่า 0 ถูกมองเป็น falsy แล้วเด้งกลับ default)
-//    - ส่วนอื่นคงเดิมทั้งหมดจาก v2
+// ✅ v2.3 — 26 ธ.ค. 2569: คืนโครงสร้างเดิม v2.1 (inline 4 หมวด, ~800 บรรทัด)
+//    เปลี่ยน "เฉพาะ className สี" เป็นพาสเทลอ่อน — ไม่ยุบฟังก์ชัน ไม่ตัด helper/import
+//    คง logic v2.1 ครบ: 0 วัน (ยังจะไม่ทำ), ?? กันค่า 0, รอบ/ทับวันเดิม, ปุ่มกลับ/ประวัติ
 'use client';
 import { useEffect, useState, Suspense } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
@@ -107,7 +106,6 @@ const ACTIVITY_TEXT: Record<string, { name_th?: string; description_th?: string;
     description_th: 'นอนหลับพักผ่อนให้เพียงพออย่างน้อย 7-8 ชั่วโมง/คืน',
   },
 };
-
 const applyText = (a: any) => {
   const o = ACTIVITY_TEXT[a.activity_code]
     || (a.activity_name_th?.includes('ไฮอินเทน') ? ACTIVITY_TEXT.hiit
@@ -457,14 +455,14 @@ function PatientGoalsContent() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-400"></div>
       </div>
     );
   }
   if (!patientData) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
         <div className="text-center">
           <p className="text-gray-600 mb-4">ไม่พบข้อมูลผู้รับบริการ</p>
           <button onClick={() => router.push('/admin/patients')} className="px-5 py-2 bg-blue-500 text-white rounded-lg">กลับ</button>
@@ -474,7 +472,7 @@ function PatientGoalsContent() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gradient-to-b from-slate-50 via-blue-50/30 to-slate-50">
       {/* Header */}
       <div className="bg-white shadow-sm border-b border-gray-200">
         <div className="max-w-7xl mx-auto px-4 py-6">
@@ -483,7 +481,7 @@ function PatientGoalsContent() {
               <ArrowLeft className="w-4 h-4" />
               {fromParam === 'care-pathway' ? 'กลับ Care Pathway' : 'กลับหน้าผู้รับบริการ'}
             </button>
-            <button onClick={handleGoHistory} className="flex items-center gap-2 px-3 py-1.5 bg-white border border-purple-300 text-purple-700 rounded-lg text-sm hover:bg-purple-50">
+            <button onClick={handleGoHistory} className="flex items-center gap-2 px-3 py-1.5 bg-white border border-purple-200 text-purple-700 rounded-lg text-sm hover:bg-purple-50">
               <FileText className="w-4 h-4" /> ดูประวัติเป้าหมาย
             </button>
           </div>
@@ -493,7 +491,7 @@ function PatientGoalsContent() {
               <p className="text-gray-600">กำหนดและจัดการเป้าหมายผู้รับบริการ</p>
             </div>
             <div className="flex items-center gap-4">
-              <div className="text-right bg-gradient-to-l from-blue-50 to-indigo-50 px-4 py-3 rounded-xl border border-blue-200">
+              <div className="text-right bg-gradient-to-l from-blue-50 to-indigo-50 px-4 py-3 rounded-xl border border-blue-100">
                 <div className="flex items-center gap-2 mb-2">
                   <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">
                     <UserCheck className="w-5 h-5 text-blue-600" />
@@ -506,7 +504,7 @@ function PatientGoalsContent() {
                   </div>
                 </div>
                 {userHospital ? (
-                  <div className="border-t border-blue-200 pt-2 mt-2">
+                  <div className="border-t border-blue-100 pt-2 mt-2">
                     <div className="flex items-center gap-1 mb-1">
                       <Hospital className="w-3 h-3 text-blue-600" />
                       <span className="text-xs text-gray-600 font-medium">{userHospital.name}</span>
@@ -534,7 +532,7 @@ function PatientGoalsContent() {
       {/* Main Content */}
       <div className="max-w-7xl mx-auto px-4 py-8">
         {/* Patient Info */}
-        <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-6">
+        <div className="bg-blue-50/80 border border-blue-100 rounded-xl p-4 mb-6">
           <div className="flex items-start justify-between gap-4">
             <div className="flex-1">
               <p className="text-sm text-blue-800">
@@ -579,9 +577,9 @@ function PatientGoalsContent() {
         </div>
 
         {/* Long-term Goals */}
-        <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
-          <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <Trophy className="w-5 h-5 text-purple-600" />
+        <div className="bg-purple-50/30 rounded-xl shadow-sm p-6 border border-purple-100 mb-6">
+          <h2 className="text-xl font-bold text-purple-800 mb-4 flex items-center gap-2">
+            <Trophy className="w-5 h-5 text-purple-500" />
             เป้าหมายหลัก 4 ประการ (Core Performance Goals)
             <span className="text-sm font-normal text-gray-500 ml-2">- เลือก 1 ข้อที่เป็นเป้าหมายหลักของผู้รับบริการ</span>
           </h2>
@@ -591,11 +589,11 @@ function PatientGoalsContent() {
               return (
                 <label key={goal.code}
                   className={`relative flex flex-col p-4 rounded-xl border-2 cursor-pointer transition-all ${isSelected
-                    ? 'border-purple-500 bg-purple-50 shadow-md'
-                    : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'}`}>
+                    ? 'border-purple-300 bg-purple-50 shadow-sm'
+                    : 'border-gray-200 hover:border-purple-200 hover:bg-purple-50/40'}`}>
                   <div className="flex items-start gap-3">
                     <div className="mt-1">
-                      {isSelected ? <CheckCircle2 className="w-6 h-6 text-purple-600" /> : <Circle className="w-6 h-6 text-gray-400" />}
+                      {isSelected ? <CheckCircle2 className="w-6 h-6 text-purple-500" /> : <Circle className="w-6 h-6 text-gray-300" />}
                     </div>
                     <div className="flex-1">
                       <p className={`font-bold mb-1 ${isSelected ? 'text-purple-900' : 'text-gray-800'}`}>{goal.name_th}</p>
@@ -609,11 +607,11 @@ function PatientGoalsContent() {
               );
             })}
           </div>
-          <div className="mt-4 pt-4 border-t border-gray-200">
+          <div className="mt-4 pt-4 border-t border-purple-100">
             <label className="block text-sm font-semibold text-gray-700 mb-2">📝 เป้าหมาย(หลัก) - หมายเหตุเพิ่มเติม</label>
             <textarea value={primaryGoalNote} onChange={(e) => setPrimaryGoalNote(e.target.value)}
               placeholder="กรอกหมายเหตุหรือคำแนะนำสำหรับเป้าหมายหลัก..."
-              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 resize-none" rows={3} />
+              className="w-full px-4 py-3 border border-purple-200 rounded-lg focus:ring-2 focus:ring-purple-200 resize-none bg-purple-50/30" rows={3} />
             <p className="text-xs text-gray-500 mt-1">💡 หมายเหตุนี้จะถูกบันทึกกับเป้าหมายหลักของผู้รับบริการ</p>
           </div>
           {savingPrimaryGoal && <p className="text-sm text-gray-500 mt-3 text-center">กำลังบันทึก...</p>}
@@ -621,18 +619,17 @@ function PatientGoalsContent() {
 
         {/* Food Activities */}
         {foodActivities.length > 0 && (
-          <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
-            <h2 className="text-xl font-bold text-gray-800 mb-4">🍚 เป้าหมายรายสัปดาห์ - อาหาร</h2>
+          <div className="bg-orange-50/40 rounded-xl shadow-sm p-6 border border-orange-100 mb-6">
+            <h2 className="text-xl font-bold text-orange-800 mb-4">🍚 เป้าหมายรายสัปดาห์ - อาหาร</h2>
             <div className="space-y-4">
               {foodActivities.map((activity) => {
                 const t = applyText(activity);
                 const defaultDays = DEFAULT_DAYS_BY_LEVEL[patientPamLevel] || 5;
                 const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
-                // ✅ v2.1: ใช้ ?? กันค่า 0 ถูกมองเป็น falsy
                 const currentDays = editedGoals[activity.activity_code]?.target_days ?? existingGoal?.target_days ?? defaultDays;
                 const isCarb = activity.activity_code === 'carb_control' || activity.activity_code === 'reduce_rice';
                 return (
-                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
+                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-orange-100 bg-white/80 hover:bg-orange-50/60 transition-colors">
                     <div className="flex-1">
                       <p className="font-semibold text-gray-800">{t.name}</p>
                       {t.desc && <p className="text-sm text-gray-500 mt-1">{t.desc}</p>}
@@ -645,7 +642,7 @@ function PatientGoalsContent() {
                             <input type="number" step="0.1"
                               value={editedGoals[activity.activity_code]?.target_value || existingGoal?.target_value?.toString() || activity.target_value || ''}
                               onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_value', e.target.value)}
-                              className="px-3 py-2 border border-gray-300 rounded-lg text-sm w-24" />
+                              className="px-3 py-2 border border-orange-200 rounded-lg text-sm w-24 bg-white focus:ring-2 focus:ring-orange-200" />
                             <span className="text-xs text-gray-500">{t.targetUnit}</span>
                           </div>
                         </div>
@@ -656,7 +653,7 @@ function PatientGoalsContent() {
                           <input type="number" step="0.5"
                             value={editedGoals[activity.activity_code]?.target_value || existingGoal?.target_value?.toString() || activity.target_value || ''}
                             onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_value', e.target.value)}
-                            className="px-3 py-2 border border-gray-300 rounded-lg text-sm w-24" />
+                            className="px-3 py-2 border border-orange-200 rounded-lg text-sm w-24 bg-white focus:ring-2 focus:ring-orange-200" />
                         </div>
                       )}
                       {activity.activity_code === 'water_intake' && (
@@ -665,15 +662,14 @@ function PatientGoalsContent() {
                           <input type="number" step="1"
                             value={editedGoals[activity.activity_code]?.target_value || existingGoal?.target_value?.toString() || activity.target_value || ''}
                             onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_value', e.target.value)}
-                            className="px-3 py-2 border border-gray-300 rounded-lg text-sm w-24" />
+                            className="px-3 py-2 border border-orange-200 rounded-lg text-sm w-24 bg-white focus:ring-2 focus:ring-orange-200" />
                         </div>
                       )}
                       <div>
                         <label className="block text-xs text-gray-500 mb-1">วัน/สัปดาห์</label>
-                        {/* ✅ v2.1: รวม 0 = ยังจะไม่ทำ */}
                         <select value={currentDays}
                           onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
-                          className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                          className="px-3 py-2 border border-orange-200 rounded-lg text-sm bg-white focus:ring-2 focus:ring-orange-200">
                           {DAY_OPTIONS.map(day => <option key={day} value={day}>{dayLabel(day)}</option>)}
                         </select>
                       </div>
@@ -687,8 +683,8 @@ function PatientGoalsContent() {
 
         {/* Exercise Activities */}
         {exerciseActivities.length > 0 && (
-          <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
-            <h2 className="text-xl font-bold text-gray-800 mb-4">🧘 เป้าหมายรายสัปดาห์ - ออกกำลังกาย</h2>
+          <div className="bg-green-50/40 rounded-xl shadow-sm p-6 border border-green-100 mb-6">
+            <h2 className="text-xl font-bold text-green-800 mb-4">🧘 เป้าหมายรายสัปดาห์ - ออกกำลังกาย</h2>
             <div className="space-y-4">
               {exerciseActivities.map((activity) => {
                 const t = applyText(activity);
@@ -696,7 +692,7 @@ function PatientGoalsContent() {
                 const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
                 const currentDays = editedGoals[activity.activity_code]?.target_days ?? existingGoal?.target_days ?? defaultDays;
                 return (
-                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
+                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-green-100 bg-white/80 hover:bg-green-50/60 transition-colors">
                     <div className="flex-1">
                       <p className="font-semibold text-gray-800">{t.name}</p>
                       {t.desc && <p className="text-sm text-gray-500 mt-1">{t.desc}</p>}
@@ -707,13 +703,13 @@ function PatientGoalsContent() {
                         <input type="number" min="5" max="120" step="5"
                           value={editedGoals[activity.activity_code]?.target_value || existingGoal?.target_value?.toString() || activity.target_value || '10'}
                           onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_value', e.target.value)}
-                          className="px-3 py-2 border border-gray-300 rounded-lg text-sm w-24" />
+                          className="px-3 py-2 border border-green-200 rounded-lg text-sm w-24 bg-white focus:ring-2 focus:ring-green-200" />
                       </div>
                       <div>
                         <label className="block text-xs text-gray-500 mb-1">วัน/สัปดาห์</label>
                         <select value={currentDays}
                           onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
-                          className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                          className="px-3 py-2 border border-green-200 rounded-lg text-sm bg-white focus:ring-2 focus:ring-green-200">
                           {DAY_OPTIONS.map(day => <option key={day} value={day}>{dayLabel(day)}</option>)}
                         </select>
                       </div>
@@ -727,8 +723,8 @@ function PatientGoalsContent() {
 
         {/* Measurement Activities */}
         {measurementActivities.length > 0 && (
-          <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
-            <h2 className="text-xl font-bold text-gray-800 mb-4">📊 เป้าหมายรายสัปดาห์ - วัดและบันทึก</h2>
+          <div className="bg-sky-50/40 rounded-xl shadow-sm p-6 border border-sky-100 mb-6">
+            <h2 className="text-xl font-bold text-sky-800 mb-4">📊 เป้าหมายรายสัปดาห์ - วัดและบันทึก</h2>
             <div className="space-y-4">
               {measurementActivities.map((activity) => {
                 const t = applyText(activity);
@@ -736,7 +732,7 @@ function PatientGoalsContent() {
                 const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
                 const currentDays = editedGoals[activity.activity_code]?.target_days ?? existingGoal?.target_days ?? defaultDays;
                 return (
-                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
+                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-sky-100 bg-white/80 hover:bg-sky-50/60 transition-colors">
                     <div className="flex-1">
                       <p className="font-semibold text-gray-800">{t.name}</p>
                       {t.desc && <p className="text-sm text-gray-500 mt-1">{t.desc}</p>}
@@ -745,7 +741,7 @@ function PatientGoalsContent() {
                       <label className="block text-xs text-gray-500 mb-1">วัน/สัปดาห์</label>
                       <select value={currentDays}
                         onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
-                        className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                        className="px-3 py-2 border border-sky-200 rounded-lg text-sm bg-white focus:ring-2 focus:ring-sky-200">
                         {DAY_OPTIONS.map(day => <option key={day} value={day}>{dayLabel(day)}</option>)}
                       </select>
                     </div>
@@ -758,8 +754,8 @@ function PatientGoalsContent() {
 
         {/* Rest Activities (L4 only) */}
         {patientPamLevel === 'L4' && restActivities.length > 0 && (
-          <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
-            <h2 className="text-xl font-bold text-gray-800 mb-4">🌙 เป้าหมายรายสัปดาห์ - พักผ่อน</h2>
+          <div className="bg-violet-50/40 rounded-xl shadow-sm p-6 border border-violet-100 mb-6">
+            <h2 className="text-xl font-bold text-violet-800 mb-4">🌙 เป้าหมายรายสัปดาห์ - พักผ่อน</h2>
             <div className="space-y-4">
               {restActivities.map((activity) => {
                 const t = applyText(activity);
@@ -767,7 +763,7 @@ function PatientGoalsContent() {
                 const existingGoal = goals.find(g => g.goal_name === activity.activity_code);
                 const currentDays = editedGoals[activity.activity_code]?.target_days ?? existingGoal?.target_days ?? defaultDays;
                 return (
-                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-gray-200">
+                  <div key={activity.id} className="flex items-center justify-between p-4 rounded-xl border border-violet-100 bg-white/80 hover:bg-violet-50/60 transition-colors">
                     <div className="flex-1">
                       <p className="font-semibold text-gray-800">{t.name}</p>
                       {t.desc && <p className="text-sm text-gray-500 mt-1">{t.desc}</p>}
@@ -776,7 +772,7 @@ function PatientGoalsContent() {
                       <label className="block text-xs text-gray-500 mb-1">วัน/สัปดาห์</label>
                       <select value={currentDays}
                         onChange={(e) => handleUpdateGoal(activity.activity_code, 'target_days', parseInt(e.target.value))}
-                        className="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                        className="px-3 py-2 border border-violet-200 rounded-lg text-sm bg-white focus:ring-2 focus:ring-violet-200">
                         {DAY_OPTIONS.map(day => <option key={day} value={day}>{dayLabel(day)}</option>)}
                       </select>
                     </div>
@@ -788,11 +784,11 @@ function PatientGoalsContent() {
         )}
 
         {/* Weekly Note */}
-        <div className="bg-white rounded-xl shadow-sm p-6 border mb-6">
-          <h2 className="text-lg font-bold text-gray-800 mb-4">📝 หมายเหตุ(สัปดาห์) - คำแนะนำเพิ่มเติม</h2>
+        <div className="bg-amber-50/40 rounded-xl shadow-sm p-6 border border-amber-100 mb-6">
+          <h2 className="text-lg font-bold text-amber-800 mb-4">📝 หมายเหตุ(สัปดาห์) - คำแนะนำเพิ่มเติม</h2>
           <textarea value={weeklyNote} onChange={(e) => setWeeklyNote(e.target.value)}
             placeholder="กรอกหมายเหตุหรือคำแนะนำสำหรับเป้าหมายรายสัปดาห์ทั้งหมด..."
-            className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 resize-none" rows={4} />
+            className="w-full px-4 py-3 border border-amber-200 rounded-lg focus:ring-2 focus:ring-amber-200 resize-none bg-amber-50/30" rows={4} />
         </div>
 
         {/* Save Button */}
@@ -824,8 +820,8 @@ function PatientGoalsContent() {
 export default function PatientGoalsPage() {
   return (
     <Suspense fallback={
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-400"></div>
       </div>
     }>
       <PatientGoalsContent />
