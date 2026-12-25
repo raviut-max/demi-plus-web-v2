@@ -1,10 +1,8 @@
 // app/admin/appointments/followup/[id]/page.tsx
-// ✅ v4 — 24 ธ.ค. 2569: backUrl logic ครอบคลุมทุกที่มา + แก้ artifact ทั้งหมด
-//    ที่มาที่รองรับ: care-pathway-dashboard, care-pathway, patient-appointments,
-//                     followup-history, appointments-view
-//    + แก้ artifact: us er_id, asy nc, re turn, = >, & &, hosp ital_type, ma ybeSingle,
-//                     maybeS ingle, fetchHos pitalById, u ndefined, document. createElement,
-//                     img .onerror, buck et, select(''), className= "...", / >, onClick={() = >
+// ✅ v5 — 26 ธ.ค. 2569: จัดลำดับ_section ใหม่ (เฉพาะการจัดเรียง + หมายเลขป้าย)
+//    1 ผู้รับบริการ · 2 ผู้ดูแล · 3 ข้อมูลการติดตาม · 4 รูปภาพประกอบ ·
+//    5 การปฏิบัติตามแผน · 6 สรุปและคำแนะนำ · 7 การปรับตัว
+//    Logic/state/submit เดิมทั้งหมด + แก้ artifact (select('*'), regex, is_active)
 'use client';
 import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
@@ -64,8 +62,8 @@ const PATIENT_SELECTS = [
 ];
 const HOSPITAL_SELECTS = ['id, name, code, type, parent_id', 'id, name, type, parent_id', 'id, name'];
 const COACH_EMBED_SELECTS = [
-  'id, user_id, full_name_th, specialization_th, is_active, users!doctors_user_id_fkey (hospital_id, hospitals (id, name, type))',
-  'id, user_id, full_name_th, is_active, users!doctors_user_id_fkey (hospital_id, hospitals (id, name))',
+  'id, user_id, full_name_th, specialization_th, is_active, users!doctors_user_id_fkey(hospital_id, hospitals(id, name, type))',
+  'id, user_id, full_name_th, is_active, users!doctors_user_id_fkey(hospital_id, hospitals(id, name))',
 ];
 
 function normalizeCoach(d: any): Coach {
@@ -80,7 +78,6 @@ function normalizeCoach(d: any): Coach {
     hospital_type: h?.type,
   };
 }
-
 async function fetchPatientById(id: string): Promise<Patient | null> {
   for (const sel of PATIENT_SELECTS) {
     const { data, error } = await supabase.from('profiles').select(sel).eq('id', id).maybeSingle();
@@ -90,7 +87,6 @@ async function fetchPatientById(id: string): Promise<Patient | null> {
   }
   return null;
 }
-
 async function fetchHospitalById(id: string): Promise<Hospital | null> {
   if (!id) return null;
   for (const sel of HOSPITAL_SELECTS) {
@@ -99,7 +95,6 @@ async function fetchHospitalById(id: string): Promise<Hospital | null> {
   }
   return null;
 }
-
 async function fetchUserExtras(userId: string): Promise<{ id_card?: string; phone?: string }> {
   for (const sel of ['id_card, phone', 'id_card', 'phone']) {
     const { data, error } = await supabase.from('users').select(sel).eq('id', userId).maybeSingle();
@@ -107,13 +102,11 @@ async function fetchUserExtras(userId: string): Promise<{ id_card?: string; phon
   }
   return {};
 }
-
 async function loadAllHospitals(): Promise<Hospital[]> {
   const { data, error } = await supabase.from('hospitals').select('id, name, code, type, parent_id');
   if (error) { console.error('❌ [loadAllHospitals]', error.message); return []; }
   return (data || []) as Hospital[];
 }
-
 function computePatientNetwork(patient: Patient, allHospitals: Hospital[]): { ids: string[]; label: string } {
   if (!patient.hospital_id) return { ids: [], label: '-' };
   const h = allHospitals.find((x) => x.id === patient.hospital_id);
@@ -124,7 +117,6 @@ function computePatientNetwork(patient: Patient, allHospitals: Hospital[]): { id
   const label = main ? `${main.name}${net.length > 1 ? ` (+${net.length - 1} ลูกข่าย)` : ''}` : h.name || '-';
   return { ids: net.map((x) => x.id), label };
 }
-
 async function fetchCoachNetworkList(scopeIds: string[]): Promise<Coach[]> {
   if (!scopeIds.length) return [];
   for (const sel of COACH_EMBED_SELECTS) {
@@ -156,7 +148,6 @@ async function fetchCoachNetworkList(scopeIds: string[]): Promise<Coach[]> {
     hospital_name: hMap[uMap[d.user_id]]?.name, hospital_type: hMap[uMap[d.user_id]]?.type,
   })).sort((a, b) => (a.full_name_th || '').localeCompare(b.full_name_th || '', 'th'));
 }
-
 async function fetchCoachByAnyId(id: string): Promise<Coach | null> {
   if (!id) return null;
   for (const col of ['user_id', 'id']) {
@@ -177,7 +168,6 @@ async function fetchCoachByAnyId(id: string): Promise<Coach | null> {
   }
   return null;
 }
-
 const compressImage = (file: File, maxDim = 1400, quality = 0.75): Promise<File> => {
   return new Promise((resolve) => {
     const img = new Image();
@@ -211,10 +201,8 @@ function FollowupContent() {
   const pathId = params.id as string;
   const urlAppointmentId = searchParams.get('appointment_id') || '';
   const urlFrom = searchParams.get('from') || '';
-
   const resolvedPatientIdRef = useRef<string>('');
 
-  // ✅ v4: backUrl logic ครอบคลุมทุกที่มา
   const getBackUrl = useCallback(() => {
     const pid = resolvedPatientIdRef.current || pathId;
     if (urlFrom === 'care-pathway-dashboard') return '/admin/care-pathway-dashboard';
@@ -236,7 +224,6 @@ function FollowupContent() {
   const [error, setError] = useState('');
   const [isEditMode, setIsEditMode] = useState(false);
   const [existingFollowup, setExistingFollowup] = useState<any>(null);
-
   const [followupDate, setFollowupDate] = useState(new Date().toISOString().split('T')[0]);
   const [followupRound, setFollowupRound] = useState(1);
   const [weight, setWeight] = useState('');
@@ -254,14 +241,12 @@ function FollowupContent() {
   const [foodAmountStatus, setFoodAmountStatus] = useState('completed');
   const [foodTypeStatus, setFoodTypeStatus] = useState('completed');
   const [movementStatus, setMovementStatus] = useState('completed');
-
   const [lifeScheduleFiles, setLifeScheduleFiles] = useState<{ file: File; preview: string }[]>([]);
   const [lifeScheduleUrl, setLifeScheduleUrl] = useState('');
   const [floatingChartFiles, setFloatingChartFiles] = useState<{ file: File; preview: string }[]>([]);
   const [floatingChartUrl, setFloatingChartUrl] = useState('');
   const [floatingChartSummary, setFloatingChartSummary] = useState('');
   const [uploading, setUploading] = useState(false);
-
   const staffDropdownRef = useRef<HTMLDivElement>(null);
   const [networkCoaches, setNetworkCoaches] = useState<Coach[]>([]);
   const [staffSearchTerm, setStaffSearchTerm] = useState('');
@@ -298,7 +283,6 @@ function FollowupContent() {
     return () => document.removeEventListener('mousedown', fn);
   }, []);
 
-  // ✅ v4: enrich + set patient/coach จาก patientId
   const loadPatientContext = useCallback(async (pid: string, coachIdFromFollowup?: string | null) => {
     const p = await fetchPatientById(pid);
     if (!p) return false;
@@ -328,7 +312,6 @@ function FollowupContent() {
     return true;
   }, [allHospitals]);
 
-  // ✅ v4: init — query 2 ชั้น (followup id → patient id)
   const init = useCallback(async () => {
     if (!pathId || !allHospitals.length) return;
     try {
@@ -662,91 +645,10 @@ function FollowupContent() {
           </div>
         </div>
 
-        {/* SECTION 4: สรุปและคำแนะนำ */}
+        {/* ✅ SECTION 4 (เดิม 7): รูปภาพประกอบ */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-green-100 rounded-full flex items-center justify-center text-green-600 text-sm font-bold">4</span>
-            สรุปและคำแนะนำ
-          </h2>
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">สรุปผลการติดตาม</label>
-              <textarea value={summary} onChange={(e) => setSummary(e.target.value)} rows={3}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 resize-none" />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">คำแนะนำ</label>
-              <textarea value={recommendations} onChange={(e) => setRecommendations(e.target.value)} rows={3}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 resize-none" />
-            </div>
-          </div>
-        </div>
-
-        {/* SECTION 5: การปรับตัว */}
-        <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-          <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-600 text-sm font-bold">5</span>
-            การปรับตัว
-          </h2>
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">สรุปการปรับตัว</label>
-              <textarea value={adaptationSummary} onChange={(e) => setAdaptationSummary(e.target.value)} rows={2}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 resize-none" />
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">อุปสรรค</label>
-                <textarea value={adaptationObstacles} onChange={(e) => setAdaptationObstacles(e.target.value)} rows={2}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 resize-none" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">โอกาส/จุดแข็ง</label>
-                <textarea value={adaptationOpportunities} onChange={(e) => setAdaptationOpportunities(e.target.value)} rows={2}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 resize-none" />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* SECTION 6: การปฏิบัติตามแผน */}
-        <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-          <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-pink-100 rounded-full flex items-center justify-center text-pink-600 text-sm font-bold">6</span>
-            การปฏิบัติตามแผน
-          </h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">ปริมาณอาหาร</label>
-              <select value={foodAmountStatus} onChange={(e) => setFoodAmountStatus(e.target.value)}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500">
-                <option value="completed">✅ ตามแผน</option>
-                <option value="not_completed">❌ ไม่ตามแผน</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">ชนิดอาหาร</label>
-              <select value={foodTypeStatus} onChange={(e) => setFoodTypeStatus(e.target.value)}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500">
-                <option value="completed">✅ ตามแผน</option>
-                <option value="not_completed">❌ ไม่ตามแผน</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">การออกกำลังกาย</label>
-              <select value={movementStatus} onChange={(e) => setMovementStatus(e.target.value)}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500">
-                <option value="completed">✅ ตามแผน</option>
-                <option value="not_completed">❌ ไม่ตามแผน</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* SECTION 7: รูปภาพ */}
-        <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-          <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-cyan-100 rounded-full flex items-center justify-center text-cyan-600 text-sm font-bold">7</span>
+            <span className="w-8 h-8 bg-cyan-100 rounded-full flex items-center justify-center text-cyan-600 text-sm font-bold">4</span>
             รูปภาพประกอบ
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -789,6 +691,87 @@ function FollowupContent() {
               )}
               <input type="text" value={floatingChartSummary} onChange={(e) => setFloatingChartSummary(e.target.value)}
                 placeholder="คำอธิบายกราฟ (ถ้ามี)" className="w-full mt-2 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-cyan-500" />
+            </div>
+          </div>
+        </div>
+
+        {/* ✅ SECTION 5 (เดิม 6): การปฏิบัติตามแผน */}
+        <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
+          <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+            <span className="w-8 h-8 bg-pink-100 rounded-full flex items-center justify-center text-pink-600 text-sm font-bold">5</span>
+            การปฏิบัติตามแผน
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">ปริมาณอาหาร</label>
+              <select value={foodAmountStatus} onChange={(e) => setFoodAmountStatus(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500">
+                <option value="completed">✅ ตามแผน</option>
+                <option value="not_completed">❌ ไม่ตามแผน</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">ชนิดอาหาร</label>
+              <select value={foodTypeStatus} onChange={(e) => setFoodTypeStatus(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500">
+                <option value="completed">✅ ตามแผน</option>
+                <option value="not_completed">❌ ไม่ตามแผน</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">การออกกำลังกาย</label>
+              <select value={movementStatus} onChange={(e) => setMovementStatus(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500">
+                <option value="completed">✅ ตามแผน</option>
+                <option value="not_completed">❌ ไม่ตามแผน</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* ✅ SECTION 6 (เดิม 4): สรุปและคำแนะนำ */}
+        <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
+          <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+            <span className="w-8 h-8 bg-green-100 rounded-full flex items-center justify-center text-green-600 text-sm font-bold">6</span>
+            สรุปและคำแนะนำ
+          </h2>
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">สรุปผลการติดตาม</label>
+              <textarea value={summary} onChange={(e) => setSummary(e.target.value)} rows={3}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 resize-none" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">คำแนะนำ</label>
+              <textarea value={recommendations} onChange={(e) => setRecommendations(e.target.value)} rows={3}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 resize-none" />
+            </div>
+          </div>
+        </div>
+
+        {/* ✅ SECTION 7 (เดิม 5): การปรับตัว */}
+        <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
+          <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+            <span className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-600 text-sm font-bold">7</span>
+            การปรับตัว
+          </h2>
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">สรุปการปรับตัว</label>
+              <textarea value={adaptationSummary} onChange={(e) => setAdaptationSummary(e.target.value)} rows={2}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 resize-none" />
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">อุปสรรค</label>
+                <textarea value={adaptationObstacles} onChange={(e) => setAdaptationObstacles(e.target.value)} rows={2}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 resize-none" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">โอกาส/จุดแข็ง</label>
+                <textarea value={adaptationOpportunities} onChange={(e) => setAdaptationOpportunities(e.target.value)} rows={2}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 resize-none" />
+              </div>
             </div>
           </div>
         </div>
