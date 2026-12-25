@@ -1,8 +1,9 @@
 // app/admin/appointments/followup/[id]/page.tsx
-// ✅ v5 — 26 ธ.ค. 2569: จัดลำดับ_section ใหม่ (เฉพาะการจัดเรียง + หมายเลขป้าย)
-//    1 ผู้รับบริการ · 2 ผู้ดูแล · 3 ข้อมูลการติดตาม · 4 รูปภาพประกอบ ·
-//    5 การปฏิบัติตามแผน · 6 สรุปและคำแนะนำ · 7 การปรับตัว
-//    Logic/state/submit เดิมทั้งหมด + แก้ artifact (select('*'), regex, is_active)
+// ✅ v6 — 26 ธ.ค. 2569: ข้อ 6 (สรุปและคำแนะนำ) สร้างอัตโนมัติเป็นไกด์ไลน์เริ่มต้น
+//    - ทุกครั้งที่เปลี่ยนตัวเลือกข้อ 5 (ปริมาณอาหาร/ชนิดอาหาร/ออกกำลังกาย) → regenerate สรุป+คำแนะนำ
+//    - ถ้าผู้ใช้พิมพ์แก้เอง → หยุด auto (แสดงปุ่ม "สร้างใหม่จากข้อ 5")
+//    - โหมดแก้ไข: ถ้ามีสรุปเดิมแล้วจะไม่ทับ (auto ปิด) · ถ้าว่างจะสร้างให้ทันที
+//    - คงลำดับ v5: 1 ผู้รับบริการ · 2 ผู้ดูแล · 3 ข้อมูลติดตาม · 4 รูปภาพ · 5 ปฏิบัติตามแผน · 6 สรุป · 7 ปรับตัว
 'use client';
 import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
@@ -16,7 +17,7 @@ import {
   ArrowLeft, Calendar, Clock, User, Stethoscope, FileText,
   Camera, Image as ImageIcon, X, Loader2, CheckCircle, AlertCircle,
   Heart, Activity, TrendingUp, Save, LogOut, Hospital, Building2,
-  UserCheck, RefreshCw,
+  UserCheck, RefreshCw, Sparkles,
 } from 'lucide-react';
 
 interface Hospital {
@@ -192,6 +193,32 @@ const compressImage = (file: File, maxDim = 1400, quality = 0.75): Promise<File>
 };
 
 // ============================================================
+// ✅ v6: สร้างไกด์ไลน์สรุป+คำแนะนำ จากสถานะการปฏิบัติตามแผน (ข้อ 5)
+// ============================================================
+const buildGuideline = (fa: string, ft: string, mv: string) => {
+  const items = [
+    {
+      key: 'ปริมาณอาหาร', ok: fa === 'completed',
+      tip: 'แนะนำปรับปริมาณอาหารต่อมื้อให้พอดี (ลดข้าว/แป้งลงครึ่งทัพพี หรือใช้จานเล็กลง) และบันทึกปริมาณอาหารทุกวัน',
+    },
+    {
+      key: 'ชนิดอาหาร', ok: ft === 'completed',
+      tip: 'แนะนำปรับชนิดอาหาร: ลดหวาน/มัน/เค็ม เลี่ยงเครื่องดื่มหวาน เพิ่มผักและโปรตีนไขมันต่ำในแต่ละมื้อ',
+    },
+    {
+      key: 'การออกกำลังกาย', ok: mv === 'completed',
+      tip: 'แนะนำเพิ่มการเคลื่อนไหว: เริ่มเดิน 10-15 นาทีหลังอาหาร หรือออกกำลังกายเบาๆ ตามความพร้อม อย่างน้อย 3-5 วัน/สัปดาห์',
+    },
+  ];
+  const doneCount = items.filter(i => i.ok).length;
+  const summary = `ปฏิบัติตามแผน ${doneCount}/3 ด้าน — ` + items.map(i => `${i.key}: ${i.ok ? 'ตามแผน' : 'ไม่ตามแผน'}`).join(', ');
+  const recommendations = doneCount === 3
+    ? 'ผู้รับบริการปฏิบัติตามแผนได้ดี ควรเสริมแรงบวกและคงพฤติกรรมเดิมต่อเนื่อง นัดติดตามผลตามปกติ'
+    : items.filter(i => !i.ok).map(i => `• ${i.tip}`).join('\n');
+  return { summary, recommendations };
+};
+
+// ============================================================
 // 🖥️ FollowupContent
 // ============================================================
 function FollowupContent() {
@@ -252,6 +279,16 @@ function FollowupContent() {
   const [staffSearchTerm, setStaffSearchTerm] = useState('');
   const [isStaffDropdownOpen, setIsStaffDropdownOpen] = useState(false);
   const [scopeLabel, setScopeLabel] = useState('');
+
+  // ✅ v6: auto guideline state
+  const [autoGuideline, setAutoGuideline] = useState(true);
+  const lastAutoRef = useRef<{ summary: string; recommendations: string } | null>(null);
+  const applyGuideline = useCallback((fa: string, ft: string, mv: string) => {
+    const g = buildGuideline(fa, ft, mv);
+    lastAutoRef.current = g;
+    setSummary(g.summary);
+    setRecommendations(g.recommendations);
+  }, []);
 
   useEffect(() => {
     const userData = checkSession();
@@ -342,6 +379,13 @@ function FollowupContent() {
         setLifeScheduleUrl(fu.life_schedule_image_url || '');
         setFloatingChartUrl(fu.floating_chart_image_url || '');
         setFloatingChartSummary(fu.floating_chart_summary || '');
+        // ✅ v6: ถ้าเดิมว่าง → สร้างไกด์ไลน์ให้ + เปิด auto / ถ้ามีเนื้อแล้ว → ปิด auto กันทับ
+        if (!fu.summary && !fu.recommendations) {
+          applyGuideline(fu.food_amount_status || 'completed', fu.food_type_status || 'completed', fu.movement_status || 'completed');
+          setAutoGuideline(true);
+        } else {
+          setAutoGuideline(false);
+        }
         await loadPatientContext(fu.user_id, fu.coach_id);
         return;
       }
@@ -353,16 +397,32 @@ function FollowupContent() {
       }
       const { count } = await supabase.from('appointment_followups').select('*', { count: 'exact', head: true }).eq('user_id', pathId);
       setFollowupRound((count || 0) + 1);
+      // ✅ v6: create mode → สร้างไกด์ไลน์เริ่มต้นจากค่า default (ตามแผนทั้งหมด)
+      applyGuideline('completed', 'completed', 'completed');
+      setAutoGuideline(true);
     } catch (e: any) {
       console.error('❌ [init]', e);
       setError(e?.message || 'เกิดข้อผิดพลาดในการโหลดข้อมูล');
     }
-  }, [pathId, allHospitals, loadPatientContext]);
+  }, [pathId, allHospitals, loadPatientContext, applyGuideline]);
 
   useEffect(() => {
     if (loading || !pathId) return;
     void init();
   }, [loading, pathId, init]);
+
+  // ✅ v6: เปลี่ยนข้อ 5 → regenerate ข้อ 6 (ถ้า auto ยังเปิด)
+  const handleCompliance = (field: 'foodAmountStatus' | 'foodTypeStatus' | 'movementStatus', value: string) => {
+    if (field === 'foodAmountStatus') setFoodAmountStatus(value);
+    else if (field === 'foodTypeStatus') setFoodTypeStatus(value);
+    else setMovementStatus(value);
+    if (autoGuideline) {
+      const fa = field === 'foodAmountStatus' ? value : foodAmountStatus;
+      const ft = field === 'foodTypeStatus' ? value : foodTypeStatus;
+      const mv = field === 'movementStatus' ? value : movementStatus;
+      applyGuideline(fa, ft, mv);
+    }
+  };
 
   const addImages = (files: FileList | null, setter: React.Dispatch<React.SetStateAction<{ file: File; preview: string }[]>>) => {
     if (!files) return;
@@ -645,7 +705,7 @@ function FollowupContent() {
           </div>
         </div>
 
-        {/* ✅ SECTION 4 (เดิม 7): รูปภาพประกอบ */}
+        {/* SECTION 4: รูปภาพประกอบ */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <span className="w-8 h-8 bg-cyan-100 rounded-full flex items-center justify-center text-cyan-600 text-sm font-bold">4</span>
@@ -695,7 +755,7 @@ function FollowupContent() {
           </div>
         </div>
 
-        {/* ✅ SECTION 5 (เดิม 6): การปฏิบัติตามแผน */}
+        {/* SECTION 5: การปฏิบัติตามแผน */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <span className="w-8 h-8 bg-pink-100 rounded-full flex items-center justify-center text-pink-600 text-sm font-bold">5</span>
@@ -704,7 +764,7 @@ function FollowupContent() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">ปริมาณอาหาร</label>
-              <select value={foodAmountStatus} onChange={(e) => setFoodAmountStatus(e.target.value)}
+              <select value={foodAmountStatus} onChange={(e) => handleCompliance('foodAmountStatus', e.target.value)}
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500">
                 <option value="completed">✅ ตามแผน</option>
                 <option value="not_completed">❌ ไม่ตามแผน</option>
@@ -712,7 +772,7 @@ function FollowupContent() {
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">ชนิดอาหาร</label>
-              <select value={foodTypeStatus} onChange={(e) => setFoodTypeStatus(e.target.value)}
+              <select value={foodTypeStatus} onChange={(e) => handleCompliance('foodTypeStatus', e.target.value)}
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500">
                 <option value="completed">✅ ตามแผน</option>
                 <option value="not_completed">❌ ไม่ตามแผน</option>
@@ -720,36 +780,60 @@ function FollowupContent() {
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">การออกกำลังกาย</label>
-              <select value={movementStatus} onChange={(e) => setMovementStatus(e.target.value)}
+              <select value={movementStatus} onChange={(e) => handleCompliance('movementStatus', e.target.value)}
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500">
                 <option value="completed">✅ ตามแผน</option>
                 <option value="not_completed">❌ ไม่ตามแผน</option>
               </select>
             </div>
           </div>
+          <p className="text-xs text-gray-500 mt-3">💡 การเปลี่ยนตัวเลือกด้านบนจะอัปเดต "สรุปและคำแนะนำ" (ข้อ 6) ให้อัตโนมัติเป็นไกด์ไลน์เริ่มต้น</p>
         </div>
 
-        {/* ✅ SECTION 6 (เดิม 4): สรุปและคำแนะนำ */}
+        {/* SECTION 6: สรุปและคำแนะนำ */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-          <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <span className="w-8 h-8 bg-green-100 rounded-full flex items-center justify-center text-green-600 text-sm font-bold">6</span>
-            สรุปและคำแนะนำ
-          </h2>
+          <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
+            <h2 className="text-lg font-bold text-gray-800 flex items-center gap-2">
+              <span className="w-8 h-8 bg-green-100 rounded-full flex items-center justify-center text-green-600 text-sm font-bold">6</span>
+              สรุปและคำแนะนำ
+            </h2>
+            {autoGuideline ? (
+              <span className="text-xs text-green-700 bg-green-50 border border-green-200 rounded-full px-3 py-1 flex items-center gap-1">
+                <Sparkles className="w-3 h-3" /> สร้างอัตโนมัติจากข้อ 5 (แก้ไขได้ — หากแก้ไขระบบจะหยุดอัตโนมัติ)
+              </span>
+            ) : (
+              <button type="button"
+                onClick={() => { applyGuideline(foodAmountStatus, foodTypeStatus, movementStatus); setAutoGuideline(true); }}
+                className="text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-full px-3 py-1 hover:bg-blue-100 flex items-center gap-1">
+                <RefreshCw className="w-3 h-3" /> สร้างสรุปอัตโนมัติจากข้อ 5 อีกครั้ง
+              </button>
+            )}
+          </div>
           <div className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">สรุปผลการติดตาม</label>
-              <textarea value={summary} onChange={(e) => setSummary(e.target.value)} rows={3}
+              <textarea value={summary}
+                onChange={(e) => {
+                  setSummary(e.target.value);
+                  if (lastAutoRef.current && e.target.value !== lastAutoRef.current.summary) setAutoGuideline(false);
+                }}
+                rows={3}
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 resize-none" />
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">คำแนะนำ</label>
-              <textarea value={recommendations} onChange={(e) => setRecommendations(e.target.value)} rows={3}
+              <textarea value={recommendations}
+                onChange={(e) => {
+                  setRecommendations(e.target.value);
+                  if (lastAutoRef.current && e.target.value !== lastAutoRef.current.recommendations) setAutoGuideline(false);
+                }}
+                rows={3}
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 resize-none" />
             </div>
           </div>
         </div>
 
-        {/* ✅ SECTION 7 (เดิม 5): การปรับตัว */}
+        {/* SECTION 7: การปรับตัว */}
         <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <span className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-600 text-sm font-bold">7</span>
