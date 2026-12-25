@@ -181,5 +181,5 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: false, error: 'action ไม่รู้จัก' }, { status: 400 });
   } catch (e: any) {
     return NextResponse.json({ success: false, error: e?.message || 'เกิดข้อผิดพลาด' }, { status: 500 });
-  }
+ }
 }
