@@ -1,9 +1,9 @@
 // app/admin/patients/[id]/dream/page.tsx
-// ✅ v5 — 16 ธ.ค. 2569: แก้ syntax + เปลี่ยน "ผู้ป่วย"→"ผู้รับบริการ"
-// ✅ การแก้ไข:
-//    1. แก้ syntax errors: & & → &&, = > → =>, select('') → select('*'), regex /\.\w+$/
-//    2. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
-//    3. คงฟีเจอร์เดิมครบ: โหมดประวัติ/สร้าง, การ์ด 6 ใบ, อัปโหลดรูป, Lightbox
+// ✅ v5.1 — 25 ธ.ค. 2569: แก้เฉพาะจุดนำทาง (ไป–กลับ)
+//    1. อ่าน ?from=patient → ปุ่มกลับไปที่หน้ารายละเอียด
+//    2. ไม่มี from → กลับ Care Pathway (เหมือนเดิม)
+//    3. goHistory คง ?from= ไว้กันหลงทางหลังบันทึก
+//    (ส่วนอื่นคงเดิมทั้งหมดจาก v5)
 'use client';
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -75,11 +75,19 @@ export default function DreamPage() {
   const params = useParams();
   const searchParams = useSearchParams();
   const patientId = params.id as string;
-
-  // ✅ ตรวจสอบ mode จาก URL
   const urlMode = searchParams.get('mode');
-  const [viewMode, setViewMode] = useState<'history' | 'create'>(urlMode === 'new' ? 'create' : 'history');
 
+  // ✅ v5.1: จำแหล่งที่มา — patient = มาจากหน้ารายละเอียด, อื่นๆ = care-pathway
+  const fromParam = searchParams.get('from');
+  const handleBack = () => {
+    if (fromParam === 'patient') {
+      router.push(`/admin/patients/${patientId}`);
+    } else {
+      router.push(`/admin/patients/${patientId}/care-pathway`);
+    }
+  };
+
+  const [viewMode, setViewMode] = useState<'history' | 'create'>(urlMode === 'new' ? 'create' : 'history');
   const [user, setUser] = useState<any>(null);
   const [patient, setPatient] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -123,7 +131,6 @@ export default function DreamPage() {
     if (!user || !patientId) return;
     setLoading(true);
     try {
-      // ✅ แก้ select('') → select('*')
       const { data: prof, error: e1 } = await supabase
         .from('profiles').select('*').eq('id', patientId).maybeSingle();
       if (e1) throw new Error('profiles: ' + e1.message);
@@ -139,7 +146,7 @@ export default function DreamPage() {
           return;
         }
       }
-      // ✅ แก้ select('') → select('*')
+
       const { data: dreams, error: e2 } = await supabase
         .from('patient_dreams').select('*').eq('user_id', patientId)
         .order('created_at', { ascending: false });
@@ -177,7 +184,8 @@ export default function DreamPage() {
     setViewMode('history');
     pendingFiles.forEach(p => URL.revokeObjectURL(p.preview));
     setPendingFiles([]);
-    router.replace(`/admin/patients/${patientId}/dream`);
+    // ✅ v5.1: คง ?from= ไว้ เพื่อกลับถูกหน้าหลังบันทึก
+    router.replace(`/admin/patients/${patientId}/dream${fromParam ? `?from=${fromParam}` : ''}`);
   };
 
   const addImages = (files: FileList | null) => {
@@ -239,7 +247,6 @@ export default function DreamPage() {
         if (!go) return;
       }
 
-      // archive ความฝันเดิม (ถ้ามี)
       if (activeDream) {
         await supabase.from('patient_dreams')
           .update({ status: 'history', updated_at: new Date().toISOString() })
@@ -308,8 +315,9 @@ export default function DreamPage() {
       {/* Header */}
       <div className="bg-white/80 backdrop-blur-sm border-b shadow-sm sticky top-0 z-40">
         <div className="max-w-3xl mx-auto px-4 py-4">
-          <button onClick={() => router.push(`/admin/patients/${patientId}/care-pathway`)} className="flex items-center gap-2 text-gray-600 hover:text-gray-800 mb-2">
-            <ArrowLeft className="w-4 h-4" /> กลับ Care Pathway
+          {/* ✅ v5.1: ปุ่มกลับเลือกปลายทางตาม from */}
+          <button onClick={handleBack} className="flex items-center gap-2 text-gray-600 hover:text-gray-800 mb-2">
+            <ArrowLeft className="w-4 h-4" /> {fromParam === 'patient' ? 'กลับรายละเอียดผู้รับบริการ' : 'กลับ Care Pathway'}
           </button>
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-3">
@@ -337,11 +345,10 @@ export default function DreamPage() {
 
       <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
         {/* ============================================================ */}
-        {/* ✅ โหมดที่ 1: ดูประวัติความฝัน (ค่าเริ่มต้น) */}
+        {/* โหมดที่ 1: ดูประวัติความฝัน (ค่าเริ่มต้น) */}
         {/* ============================================================ */}
         {viewMode === 'history' && (
           <>
-            {/* ความฝันปัจจุบัน */}
             <div className="bg-white rounded-2xl shadow-lg p-6 border">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-lg font-bold text-gray-800 flex items-center gap-2">
@@ -402,7 +409,6 @@ export default function DreamPage() {
               )}
             </div>
 
-            {/* ประวัติความฝันเก่า */}
             {historyDreams.length > 0 && (
               <div className="bg-white rounded-2xl shadow-lg p-6 border">
                 <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
@@ -442,11 +448,10 @@ export default function DreamPage() {
         )}
 
         {/* ============================================================ */}
-        {/* ✅ โหมดที่ 2: ฟอร์มเลือกความฝันใหม่ */}
+        {/* โหมดที่ 2: ฟอร์มเลือกความฝันใหม่ */}
         {/* ============================================================ */}
         {viewMode === 'create' && (
           <>
-            {/* วิธีบันทึก */}
             <div className="bg-white rounded-2xl shadow-lg p-6 border">
               <h2 className="text-lg font-bold text-gray-800 mb-3">วิธีบันทึก</h2>
               <div className="grid grid-cols-2 gap-3">
@@ -463,7 +468,6 @@ export default function DreamPage() {
               </div>
             </div>
 
-            {/* การ์ด 6 ใบ */}
             <div className="bg-white rounded-2xl shadow-lg p-6 border">
               <h2 className="text-lg font-bold text-gray-800 mb-1">เลือกการ์ดความฝัน</h2>
               <p className="text-sm text-gray-500 mb-4">แตะเลือกการ์ดที่ตรงกับใจ (เลือกได้หลายใบ)</p>
@@ -487,7 +491,6 @@ export default function DreamPage() {
               </div>
             </div>
 
-            {/* อัปโหลดรูป */}
             <div className="bg-white rounded-2xl shadow-lg p-6 border">
               <h2 className="text-lg font-bold text-gray-800 mb-1 flex items-center gap-2">
                 <Camera className="w-5 h-5 text-blue-600" />
@@ -519,7 +522,6 @@ export default function DreamPage() {
               )}
             </div>
 
-            {/* ความตั้งใจ + เหตุผล + ความมั่นใจ */}
             <div className="bg-white rounded-2xl shadow-lg p-6 border space-y-5">
               <div>
                 <label className="block text-sm font-bold text-gray-700 mb-1">ความตั้งใจ 1 ข้อสั้นๆ</label>
@@ -545,7 +547,6 @@ export default function DreamPage() {
               </div>
             </div>
 
-            {/* ปุ่มบันทึก */}
             <button onClick={handleSave} disabled={!canProceed() || saving || uploading}
               className="w-full py-4 bg-gradient-to-r from-purple-500 to-indigo-500 text-white font-bold rounded-xl hover:from-purple-600 hover:to-indigo-600 disabled:opacity-40 flex items-center justify-center gap-2">
               {uploading ? '📤 กำลังอัปโหลดรูป...' : saving ? '⏳ กำลังบันทึก...' : '✓ บันทึกความฝัน'}
@@ -554,7 +555,7 @@ export default function DreamPage() {
         )}
       </div>
 
-      {/* ✅ Lightbox ดูรูปขนาดใหญ่ */}
+      {/* Lightbox */}
       {lightbox && (
         <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setLightbox(null)}>
           <button className="absolute top-4 right-4 p-2 bg-white/20 text-white rounded-full hover:bg-white/30" onClick={() => setLightbox(null)}>

@@ -1,10 +1,6 @@
 // app/admin/patients/[id]/page.tsx
-// ✅ v5 — 25 ธ.ค. 2569: ใช้คอลัมน์จริงตาม schema profiles (ยืนยันจาก information_schema)
-//    - ที่อยู่: address_line1 + house_number + village_no + village_name + soi + road
-//              + subdistrict + district + province + postal_code
-//    - id_card ดึงจากตาราง users (profiles ไม่มี)
-//    - เพิ่มส่วน: ผู้ติดต่อฉุกเฉิน / อาชีพ-การศึกษา / ข้อมูลเบาหวานเพิ่มเติม / หมายเหตุ / ยา-ภาวะแทรกซ้อน
-//    - คง ErrorBoundary + import ครบ + Promise.allSettled
+// ✅ v5.1 — 25 ธ.ค. 2569: แก้เฉพาะจุดนำทาง — ลิงก์ "ความฝัน" ส่ง ?from=patient
+//    (ส่วนอื่นคงเดิมทั้งหมดจาก v5)
 'use client';
 import { useEffect, useState, Suspense, Component, type ReactNode } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
@@ -82,7 +78,6 @@ const formatThaiDate = (d: string | null | undefined) => {
   const m = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
   return `${date.getDate()} ${m[date.getMonth()]} ${date.getFullYear() + 543}`;
 };
-// ✅ v5: แปลง jsonb (ยา/ภาวะแทรกซ้อน) เป็นรายการข้อความแบบปลอดภัย
 const jsonbToList = (v: any): string[] => {
   if (!v) return [];
   if (Array.isArray(v)) {
@@ -98,7 +93,7 @@ const jsonbToList = (v: any): string[] => {
 };
 
 // ============================================================
-// 🧩 Types — ตรง schema จริง
+// 🧩 Types
 // ============================================================
 interface Patient {
   id: string;
@@ -106,18 +101,15 @@ interface Patient {
   hospital_number?: string; id_card?: string;
   phone?: string; email?: string;
   birth_date?: string; age?: number; gender?: string;
-  // ที่อยู่ (คอลัมน์จริง)
   address_line1?: string; house_number?: string; soi?: string; road?: string;
   village_no?: string; village_name?: string;
   subdistrict?: string; district?: string; province?: string; postal_code?: string;
-  // สุขภาพ
   pam_level?: string; pam_score?: number; zone?: string;
   current_weight?: number; height?: number; bmi?: number; waist_circumference?: number;
   blood_sugar?: number; hba1c_level?: number; diabetes_type?: string;
   diabetes_duration_years?: number; diagnosis_date?: string;
   program_start_date?: string; last_visit_date?: string;
   current_medications?: any; complications?: any; notes?: string;
-  // อื่นๆ
   occupation?: string; education_level?: string;
   emergency_contact_name?: string; emergency_contact_phone?: string; emergency_contact_relationship?: string;
   status?: string; current_step?: string; primary_goal_code?: string;
@@ -223,7 +215,6 @@ function PatientDetailContent() {
 
   const handleLogout = () => { logout(); router.push('/admin/login'); };
 
-  // ✅ v5: ประกอบที่อยู่จากคอลัมน์จริง
   const fullAddress = patient ? [
     patient.house_number ? `บ้านเลขที่ ${patient.house_number}` : null,
     patient.village_no ? `หมู่ ${patient.village_no}` : null,
@@ -245,7 +236,8 @@ function PatientDetailContent() {
     { icon: <ClipboardCheck className="w-5 h-5" />, label: 'แบบประเมิน', href: `/admin/screening?patient_id=${patientId}`, bg: 'bg-purple-50', text: 'text-purple-700' },
     { icon: <Users className="w-5 h-5" />, label: 'รู้จักชีวิต', href: `/admin/patients/${patientId}/lifestyle?from=patient`, bg: 'bg-teal-50', text: 'text-teal-700' },
     { icon: <Target className="w-5 h-5" />, label: 'เป้าหมาย', href: `/admin/patients/${patientId}/goals`, bg: 'bg-green-50', text: 'text-green-700' },
-    { icon: <Sparkles className="w-5 h-5" />, label: 'ความฝัน', href: `/admin/patients/${patientId}/dream`, bg: 'bg-pink-50', text: 'text-pink-700' },
+    // ✅ v5.1: ส่ง ?from=patient เพื่อให้หน้า dream กลับมาถูกหน้า
+    { icon: <Sparkles className="w-5 h-5" />, label: 'ความฝัน', href: `/admin/patients/${patientId}/dream?from=patient`, bg: 'bg-pink-50', text: 'text-pink-700' },
     { icon: <Activity className="w-5 h-5" />, label: 'ชีวิต 1 วัน', href: `/admin/patients/${patientId}/oneday`, bg: 'bg-cyan-50', text: 'text-cyan-700' },
     { icon: <Clock className="w-5 h-5" />, label: 'นัดหมาย', href: `/admin/patients/${patientId}/appointments`, bg: 'bg-orange-50', text: 'text-orange-700' },
     { icon: <History className="w-5 h-5" />, label: 'ประวัติติดตาม', href: `/admin/patients/${patientId}/followup-history`, bg: 'bg-blue-50', text: 'text-blue-700' },
@@ -436,7 +428,6 @@ function PatientDetailContent() {
               )}
             </div>
 
-            {/* ผู้ติดต่อฉุกเฉิน */}
             {(patient.emergency_contact_name || patient.emergency_contact_phone) && (
               <div className="mt-5 pt-4 border-t border-gray-100">
                 <h3 className="text-sm font-bold text-gray-700 mb-2 flex items-center gap-2">
