@@ -1,25 +1,67 @@
 // app/admin/patients/[id]/page.tsx
-// ✅ v2 — 16 ธ.ค. 2569: เปลี่ยน "ผู้ป่วย"→"ผู้รับบริการ" + "PAM Level"→"ระดับความพร้อม"
-// ✅ ใช้ readinessBadgeClass/Text helper (สีตามเอกสาร)
-// ✅ คงฟีเจอร์เดิมครบ: ข้อมูลส่วนตัว, สถิติ, ลิงก์ไปหน้าย่อยทั้งหมด
+// ✅ v3 — 25 ธ.ค. 2569: แก้ client-side exception หน้ารายละเอียดผู้รับบริการ
+//    1. import ครบ (getUserHospitalInfo, logout) — ของเดิมใช้แต่ไม่ import → crash
+//    2. เลิก select id_card จาก profiles (ไม่มีคอลัมน์) → ดึงจาก users แทน
+//    3. เพิ่ม ErrorBoundary กันหน้าขาวทั้งหน้า
+//    4. ลบ artifact ทั้งหมด + render แบบ optional chaining ปลอดภัย
 'use client';
-import { useEffect, useState, Suspense } from 'react';
+import { useEffect, useState, Suspense, Component, type ReactNode } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase/client';
 import {
   checkSession,
   isSuperAdmin,
   getAccessibleHospitalIds,
+  getUserHospitalInfo,
+  logout,
 } from '@/lib/supabase/queries';
 import {
   ArrowLeft, User, Phone, Mail, Calendar, MapPin, Edit,
   Route, FileText, Target, Heart, Activity, Clock,
-  LogOut, Loader2, AlertCircle, Building2, Hospital,
-  UserCheck, ClipboardCheck, Sparkles, History, TrendingUp,
+  LogOut, Loader2, AlertCircle,
+  Hospital, UserCheck, ClipboardCheck, Sparkles, History,
+  Users,
 } from 'lucide-react';
 
 // ============================================================
-// 🎨 Helpers — ระดับความพร้อม (ตามเอกสารข้อ 2)
+// 🛡️ ErrorBoundary — กันหน้าขาวเมื่อ render พัง
+// ============================================================
+class PatientErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; msg: string }> {
+  constructor(props: any) {
+    super(props);
+    this.state = { hasError: false, msg: '' };
+  }
+  static getDerivedStateFromError(err: Error) {
+    return { hasError: true, msg: err?.message || String(err) };
+  }
+  componentDidCatch(err: Error, info: any) {
+    console.error('❌ [PatientDetail ErrorBoundary]', err, info?.componentStack);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-gray-50">
+          <div className="text-center max-w-lg p-8 bg-white rounded-xl shadow-lg border border-red-100">
+            <AlertCircle className="w-14 h-14 mx-auto mb-4 text-red-300" />
+            <h2 className="text-xl font-bold text-gray-800 mb-2">หน้ารายละเอียดเกิดข้อผิดพลาด</h2>
+            <p className="text-sm text-gray-500 mb-1">ระบบจับ error ไว้ได้ (ไม่หน้าขาวแล้ว)</p>
+            <p className="text-xs font-mono text-red-600 bg-red-50 p-2 rounded mb-4 break-all">{this.state.msg}</p>
+            <button
+              onClick={() => this.setState({ hasError: false, msg: '' })}
+              className="px-5 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600"
+            >
+              ลองใหม่อีกครั้ง
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+// ============================================================
+// 🎨 Helpers — ระดับความพร้อม (ตามเอกสาร)
 // ============================================================
 const readinessBadgeClass = (level?: string | null) => {
   switch (level) {
@@ -48,7 +90,6 @@ const readinessFullText = (level?: string | null) => {
     default: return 'ยังไม่ได้ประเมิน';
   }
 };
-
 const formatThaiDate = (d: string | null | undefined) => {
   if (!d) return '-';
   const date = new Date(d);
@@ -94,7 +135,6 @@ interface Patient {
   hospitals?: { id: string; name: string; type?: string; parent_id?: string | null } | null;
   coach_name?: string;
 }
-
 interface PatientStats {
   screenings: number;
   followups: number;
@@ -104,6 +144,9 @@ interface PatientStats {
   appointments: number;
 }
 
+// ============================================================
+// 🖥️ PatientDetailContent
+// ============================================================
 function PatientDetailContent() {
   const router = useRouter();
   const params = useParams();
@@ -124,7 +167,7 @@ function PatientDetailContent() {
   const handleBack = () => {
     if (fromParam === 'appointments') {
       router.push('/admin/appointments/view');
-    } else if (fromParam === 'care-pathway') {
+    } else if (fromParam === 'care-pathway' || fromParam === 'care-pathway-dashboard') {
       router.push('/admin/care-pathway-dashboard');
     } else {
       router.push('/admin/patients');
@@ -138,6 +181,7 @@ function PatientDetailContent() {
       alert('ไม่มีสิทธิ์เข้าถึง'); router.push('/admin/login'); return;
     }
     setUser(userData);
+    // ✅ v3: getUserHospitalInfo ถูก import แล้ว (ของเดิมใช้แต่ไม่ import → crash)
     getUserHospitalInfo(userData.id).then(setUserHospital).catch(() => {});
     loadPatient(patientId, userData);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -146,9 +190,10 @@ function PatientDetailContent() {
   const loadPatient = async (pid: string, userData: any) => {
     try {
       setLoading(true);
+      // ✅ v3: ไม่ select id_card จาก profiles (ไม่มีคอลัมน์) → ดึงจาก users แยก
       const { data: prof, error: e1 } = await supabase
         .from('profiles')
-        .select('id, first_name, last_name, hospital_number, id_card, phone, email, birth_date, age, gender, address, province, district, subdistrict, postal_code, pam_level, pam_score, zone, current_weight, height, bmi, waist_circumference, blood_sugar, hba1c_level, diabetes_type, program_start_date, hospital_id, coach_id, is_active, created_at, hospitals:hospital_id(id, name, type, parent_id)')
+        .select('id, first_name, last_name, hospital_number, phone, email, birth_date, age, gender, address, province, district, subdistrict, postal_code, pam_level, pam_score, zone, current_weight, height, bmi, waist_circumference, blood_sugar, hba1c_level, diabetes_type, program_start_date, hospital_id, coach_id, is_active, created_at, hospitals:hospital_id(id, name, type, parent_id)')
         .eq('id', pid)
         .maybeSingle();
       if (e1) throw new Error('profiles: ' + e1.message);
@@ -166,20 +211,13 @@ function PatientDetailContent() {
           return;
         }
       }
-      let coachName = '-';
-      if (prof.coach_id) {
-        const { data: doc } = await supabase
-          .from('doctors')
-          .select('full_name_th')
-          .eq('user_id', prof.coach_id)
-          .maybeSingle();
-        coachName = doc?.full_name_th || '-';
-      }
-      const p: Patient = { ...prof, coach_name: coachName };
-      setPatient(p);
 
-      // โหลดสถิติ
-      const [scrRes, fuRes, goalRes, dreamRes, recRes, apptRes] = await Promise.all([
+      // ✅ v3: ดึง id_card จากตาราง users + ชื่อโค้ช + สถิติ — ทั้งหมดแบบไม่ throw (ใช้ allSettled)
+      const results = await Promise.allSettled([
+        supabase.from('users').select('id_card').eq('id', pid).maybeSingle(),
+        prof.coach_id
+          ? supabase.from('doctors').select('full_name_th').eq('user_id', prof.coach_id).maybeSingle()
+          : Promise.resolve({ data: null }),
         supabase.from('screenings').select('id', { count: 'exact', head: true }).eq('user_id', pid),
         supabase.from('appointment_followups').select('id', { count: 'exact', head: true }).eq('user_id', pid),
         supabase.from('goals').select('id', { count: 'exact', head: true }).eq('user_id', pid).eq('goal_type', 'weekly_activity'),
@@ -187,13 +225,25 @@ function PatientDetailContent() {
         supabase.from('records').select('id', { count: 'exact', head: true }).eq('user_id', pid),
         supabase.from('appointments').select('id', { count: 'exact', head: true }).eq('patient_id', pid),
       ]);
+
+      const countOf = (i: number) => {
+        const r = results[i];
+        return r.status === 'fulfilled' ? ((r.value as any)?.count || 0) : 0;
+      };
+
+      const p: Patient = {
+        ...prof,
+        id_card: results[0].status === 'fulfilled' ? (results[0].value as any)?.data?.id_card || undefined : undefined,
+        coach_name: results[1].status === 'fulfilled' ? ((results[1].value as any)?.data?.full_name_th || '-') : '-',
+      };
+      setPatient(p);
       setStats({
-        screenings: scrRes.count || 0,
-        followups: fuRes.count || 0,
-        goals: goalRes.count || 0,
-        dreams: dreamRes.count || 0,
-        records: recRes.count || 0,
-        appointments: apptRes.count || 0,
+        screenings: countOf(2),
+        followups: countOf(3),
+        goals: countOf(4),
+        dreams: countOf(5),
+        records: countOf(6),
+        appointments: countOf(7),
       });
       setErrorState('none');
       setErrorDetail('');
@@ -211,6 +261,7 @@ function PatientDetailContent() {
   const quickLinks = [
     { icon: <Route className="w-5 h-5" />, label: 'Care Pathway', href: `/admin/patients/${patientId}/care-pathway`, color: 'from-indigo-500 to-purple-500', bg: 'bg-indigo-50', text: 'text-indigo-700' },
     { icon: <ClipboardCheck className="w-5 h-5" />, label: 'แบบประเมิน', href: `/admin/screening?patient_id=${patientId}`, color: 'from-purple-500 to-pink-500', bg: 'bg-purple-50', text: 'text-purple-700' },
+    { icon: <Users className="w-5 h-5" />, label: 'รู้จักชีวิต', href: `/admin/patients/${patientId}/lifestyle?from=patient`, color: 'from-teal-500 to-emerald-500', bg: 'bg-teal-50', text: 'text-teal-700' },
     { icon: <Target className="w-5 h-5" />, label: 'เป้าหมาย', href: `/admin/patients/${patientId}/goals`, color: 'from-green-500 to-emerald-500', bg: 'bg-green-50', text: 'text-green-700' },
     { icon: <Sparkles className="w-5 h-5" />, label: 'ความฝัน', href: `/admin/patients/${patientId}/dream`, color: 'from-pink-500 to-rose-500', bg: 'bg-pink-50', text: 'text-pink-700' },
     { icon: <Activity className="w-5 h-5" />, label: 'ชีวิต 1 วัน', href: `/admin/patients/${patientId}/oneday`, color: 'from-cyan-500 to-blue-500', bg: 'bg-cyan-50', text: 'text-cyan-700' },
@@ -244,9 +295,7 @@ function PatientDetailContent() {
               <p className="text-xs text-red-700 font-mono break-all">{errorDetail}</p>
             </div>
           )}
-          <div className="flex gap-2 justify-center">
-            <button onClick={handleBack} className="px-6 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600">กลับ</button>
-          </div>
+          <button onClick={handleBack} className="px-6 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600">กลับ</button>
         </div>
       </div>
     );
@@ -259,13 +308,13 @@ function PatientDetailContent() {
         <div className="max-w-7xl mx-auto px-4 py-6">
           <button onClick={handleBack} className="flex items-center gap-2 text-gray-600 hover:text-gray-800 mb-4">
             <ArrowLeft className="w-4 h-4" />
-            {fromParam === 'appointments' ? 'กลับหน้าดูนัดหมาย' : fromParam === 'care-pathway' ? 'กลับภาพรวม Care Pathway' : 'กลับรายการผู้รับบริการ'}
+            {fromParam === 'appointments' ? 'กลับหน้าดูนัดหมาย' : fromParam === 'care-pathway' || fromParam === 'care-pathway-dashboard' ? 'กลับภาพรวม Care Pathway' : 'กลับรายการผู้รับบริการ'}
           </button>
           <div className="flex items-center justify-between flex-wrap gap-4">
             <div>
               <h1 className="text-3xl font-bold text-gray-800 mb-2">📋 รายละเอียดผู้รับบริการ</h1>
               <p className="text-gray-600">
-                {patient.first_name} {patient.last_name} | HN: {patient.hospital_number} |{' '}
+                {patient.first_name} {patient.last_name} | HN: {patient.hospital_number || '-'} |{' '}
                 <span className={`px-2 py-0.5 rounded-full text-sm font-semibold ${readinessBadgeClass(patient.pam_level)}`}>
                   ระดับความพร้อม: {readinessBadgeText(patient.pam_level)}
                 </span>
@@ -274,7 +323,7 @@ function PatientDetailContent() {
             <div className="flex items-center gap-3">
               {userHospital && (
                 <div className="text-right bg-blue-50 px-4 py-3 rounded-xl border border-blue-200">
-                  <p className="font-semibold text-gray-800 text-sm">{user?.full_name_th}</p>
+                  <p className="font-semibold text-gray-800 text-sm">{user?.full_name_th || '-'}</p>
                   <p className="text-xs text-gray-500">{userHospital.name}</p>
                 </div>
               )}
@@ -321,7 +370,7 @@ function PatientDetailContent() {
         {/* Quick Links */}
         <div className="bg-white rounded-xl shadow-sm border p-6">
           <h2 className="text-lg font-bold text-gray-800 mb-4">⚡ ลิงก์ด่วน</h2>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
             {quickLinks.map((link, i) => (
               <button key={i} onClick={() => router.push(link.href)}
                 className={`${link.bg} ${link.text} rounded-xl p-4 flex flex-col items-center gap-2 hover:shadow-md transition-all border border-transparent hover:border-current`}>
@@ -537,14 +586,19 @@ function PatientDetailContent() {
   );
 }
 
+// ============================================================
+// 🎁 Default Export — Suspense + ErrorBoundary
+// ============================================================
 export default function PatientDetailPage() {
   return (
-    <Suspense fallback={
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <Loader2 className="w-12 h-12 animate-spin text-blue-500" />
-      </div>
-    }>
-      <PatientDetailContent />
-    </Suspense>
+    <PatientErrorBoundary>
+      <Suspense fallback={
+        <div className="min-h-screen flex items-center justify-center bg-gray-50">
+          <Loader2 className="w-12 h-12 animate-spin text-blue-500" />
+        </div>
+      }>
+        <PatientDetailContent />
+      </Suspense>
+    </PatientErrorBoundary>
   );
 }
