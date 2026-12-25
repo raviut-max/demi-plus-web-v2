@@ -1,8 +1,9 @@
 // app/admin/patients/[id]/care-pathway/page.tsx
-// ✅ v10 — 24 ธ.ค. 2569: ข้อ 5 เปลี่ยนปุ่ม → "สรุปชีวิตในสัปดาห์" + logic คืบหน้าใหม่
-//    - ข้อ 5 actionLabel: "ดูสรุปชีวิตในสัปดาห์" → URL: /weekly-summary
-//    - ข้อ 5 historyLabel: "ดูย้อนหลังรายวัน" → URL: /oneday
-//    - Logic ขั้น 5: คืบหน้าเมื่อมี records ใน 7 วันล่าสุดอย่างน้อย 1 วัน
+// ✅ v11 — 25 ธ.ค. 2569: ขั้น 5 (ชีวิต 1 วัน) นับว่าทำแล้วเสมอ (doneFlags = true)
+//    เหตุผล: เวลาผ่านไป = ทำแล้วโดยธรรมชาติ ไม่ต้องรอการบันทึกจากมือถือ
+//    + คง v10: ปุ่มข้อ 5 → "ดูสรุปชีวิตในสัปดาห์" (/weekly-summary) + "ดูย้อนหลังรายวัน" (/oneday)
+//    + คง v9: ขั้น 6 = "การติดตามผล" + actionUrl มี ?patient_id=${p}
+//    + คง v8: สลับข้อ 3 (ทดลองทำ) ↔ ข้อ 5 (ชีวิต 1 วัน)
 'use client';
 import { useEffect, useState, useCallback, Suspense } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -25,7 +26,7 @@ const formatThaiDate = (d: string | null | undefined) => {
 };
 
 // ============================================================
-// 🎨 Helpers — ระดับความพร้อม (ตามเอกสาร)
+// 🎨 Helpers — ระดับความพร้อม
 // ============================================================
 const readinessBadgeClass = (level?: string | null) => {
   switch (level) {
@@ -80,7 +81,7 @@ interface CareStage {
 }
 
 // ============================================================
-// 🗺️ STAGE_META — ✅ v10: ข้อ 5 เปลี่ยนปุ่ม → สรุปชีวิตในสัปดาห์
+// 🗺️ STAGE_META
 // ============================================================
 const STAGE_META = [
   {
@@ -119,7 +120,6 @@ const STAGE_META = [
     historyLabel: 'ดูประวัติเป้าหมาย',
     historyUrl: (p: string) => `/admin/patients/${p}/goals?from=care-pathway`,
   },
-  // ✅ v10: ข้อ 5 เปลี่ยนปุ่ม → สรุปชีวิตในสัปดาห์
   {
     id: 'oneday', no: 5, title: 'ชีวิต 1 วันของฉัน',
     description: 'สรุปกิจวัตรรายวันที่ผู้รับบริการบันทึก แยกตามระดับความพร้อม (ระดับ 2/3 หรือ 4)',
@@ -146,7 +146,7 @@ const STATUS_UI: Record<StageStatus, { label: string; badge: string; circle: str
 };
 
 // ============================================================
-// 🏗️ buildStages — ✅ v10: Logic ขั้น 5 ใหม่
+// 🏗️ buildStages — ✅ v11: ขั้น 5 (oneday) นับว่าทำแล้วเสมอ
 // ============================================================
 function buildStages(
   screenings: any[],
@@ -156,21 +156,6 @@ function buildStages(
   followups: any[]
 ): CareStage[] {
   const uniqueDays = new Set(records.map(r => (r.record_date || '').slice(0, 10)).filter(Boolean)).size;
-  
-  // ✅ v10: คำนวณวันที่ 7 วันล่าสุด
-  const today = new Date();
-  const sevenDaysAgo = new Date(today);
-  sevenDaysAgo.setDate(today.getDate() - 7);
-  const sevenDaysAgoStr = sevenDaysAgo.toISOString().split('T')[0];
-  
-  // ✅ v10: นับวันที่มี records ใน 7 วันล่าสุด
-  const recentDays = new Set(
-    records
-      .filter(r => r.record_date >= sevenDaysAgoStr)
-      .map(r => (r.record_date || '').slice(0, 10))
-      .filter(Boolean)
-  ).size;
-
   const eventsByStage: Record<string, PathEvent[]> = {
     self: screenings.map((s, i) => ({
       key: `scr-${s.id ?? i}`,
@@ -259,13 +244,12 @@ function buildStages(
       };
     }),
   };
-  
   const doneFlags = [
     screenings.length > 0,
     dreams.some(d => d.status === 'active'),
     uniqueDays > 0,
     goals.length > 0,
-    recentDays > 0,  // ✅ v10: ขั้น 5 คืบหน้าเมื่อมี records ใน 7 วันล่าสุด
+    true,                    // ✅ v11: ขั้น 5 (ชีวิต 1 วัน) นับว่าทำแล้วเสมอ — เวลาผ่านไป = ทำแล้ว
     followups.length > 0,
   ];
   const firstIncomplete = doneFlags.indexOf(false);
@@ -574,6 +558,11 @@ function CarePathwayContent() {
                              `${stage.events.length} รายการ`}
                           </span>
                         )}
+                        {stage.id === 'oneday' && stage.events.length === 0 && (
+                          <span className="px-2 py-0.5 bg-white border border-gray-200 rounded-full text-[11px] text-gray-500">
+                            นับว่าทำแล้วตามเวลาที่ผ่านไป
+                          </span>
+                        )}
                       </div>
                       <p className="text-sm text-gray-500 truncate">{stage.description}</p>
                     </div>
@@ -608,11 +597,13 @@ function CarePathwayContent() {
                       )}
                       {stage.events.length === 0 ? (
                         <p className="text-sm text-gray-400 italic mb-3">
-                          {stage.id === 'trial' || stage.id === 'oneday'
+                          {stage.id === 'trial'
                             ? '— ยังไม่มีบันทึกกิจกรรมรายวัน (ผู้รับบริการยังไม่ได้ทำจากมือถือ) —'
-                            : stage.id === 'follow'
-                              ? '— ยังไม่มีประวัติการตามผล —'
-                              : '— ยังไม่มีบันทึกในขั้นนี้ —'}
+                            : stage.id === 'oneday'
+                              ? '— นับว่าทำแล้วตามเวลาที่ผ่านไป (ยังไม่มีบันทึกกิจกรรมรายวัน) —'
+                              : stage.id === 'follow'
+                                ? '— ยังไม่มีประวัติการตามผล —'
+                                : '— ยังไม่มีบันทึกในขั้นนี้ —'}
                         </p>
                       ) : (
                         <div className="space-y-2 mb-3">
@@ -663,8 +654,10 @@ export default function CarePathwayPage() {
   return (
     <Suspense fallback={
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <Loader2 className="w-12 h-12 animate-spin text-blue-500 mx-auto mb-4" />
-        <p className="text-gray-600">กำลังโหลด...</p>
+        <div className="text-center">
+          <Loader2 className="w-12 h-12 animate-spin text-blue-500 mx-auto mb-4" />
+          <p className="text-gray-600">กำลังโหลด...</p>
+        </div>
       </div>
     }>
       <CarePathwayContent />
