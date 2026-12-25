@@ -1,9 +1,9 @@
 // app/admin/patients/[id]/page.tsx
-// ✅ v3 — 25 ธ.ค. 2569: แก้ client-side exception หน้ารายละเอียดผู้รับบริการ
-//    1. import ครบ (getUserHospitalInfo, logout) — ของเดิมใช้แต่ไม่ import → crash
-//    2. เลิก select id_card จาก profiles (ไม่มีคอลัมน์) → ดึงจาก users แทน
-//    3. เพิ่ม ErrorBoundary กันหน้าขาวทั้งหน้า
-//    4. ลบ artifact ทั้งหมด + render แบบ optional chaining ปลอดภัย
+// ✅ v4 — 25 ธ.ค. 2569: แก้ "column profiles.address does not exist"
+//    1. เปลี่ยน select รายคอลัมน์ (มีคอลัมน์ที่ไม่มีจริง) → select('*') แบบปลอดภัย
+//    2. id_card ดึงจากตาราง users เป็นหลัก (fallback จาก profiles ถ้ามี)
+//    3. คง ErrorBoundary + import ครบ (getUserHospitalInfo, logout) จาก v3
+//    4. UI แสดงเฉพาะฟิลด์ที่มีข้อมูลจริง (conditional render)
 'use client';
 import { useEffect, useState, Suspense, Component, type ReactNode } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 
 // ============================================================
-// 🛡️ ErrorBoundary — กันหน้าขาวเมื่อ render พัง
+// 🛡️ ErrorBoundary — กันหน้าขาว
 // ============================================================
 class PatientErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; msg: string }> {
   constructor(props: any) {
@@ -44,7 +44,6 @@ class PatientErrorBoundary extends Component<{ children: ReactNode }, { hasError
           <div className="text-center max-w-lg p-8 bg-white rounded-xl shadow-lg border border-red-100">
             <AlertCircle className="w-14 h-14 mx-auto mb-4 text-red-300" />
             <h2 className="text-xl font-bold text-gray-800 mb-2">หน้ารายละเอียดเกิดข้อผิดพลาด</h2>
-            <p className="text-sm text-gray-500 mb-1">ระบบจับ error ไว้ได้ (ไม่หน้าขาวแล้ว)</p>
             <p className="text-xs font-mono text-red-600 bg-red-50 p-2 rounded mb-4 break-all">{this.state.msg}</p>
             <button
               onClick={() => this.setState({ hasError: false, msg: '' })}
@@ -61,7 +60,7 @@ class PatientErrorBoundary extends Component<{ children: ReactNode }, { hasError
 }
 
 // ============================================================
-// 🎨 Helpers — ระดับความพร้อม (ตามเอกสาร)
+// 🎨 Helpers
 // ============================================================
 const readinessBadgeClass = (level?: string | null) => {
   switch (level) {
@@ -99,13 +98,13 @@ const formatThaiDate = (d: string | null | undefined) => {
 };
 
 // ============================================================
-// 🧩 Types
+// 🧩 Types — ทุกฟิลด์ optional (มีแค่ไหนแสดงแค่นั้น)
 // ============================================================
 interface Patient {
   id: string;
-  first_name: string;
-  last_name: string;
-  hospital_number: string;
+  first_name?: string;
+  last_name?: string;
+  hospital_number?: string;
   id_card?: string;
   phone?: string;
   email?: string;
@@ -181,7 +180,6 @@ function PatientDetailContent() {
       alert('ไม่มีสิทธิ์เข้าถึง'); router.push('/admin/login'); return;
     }
     setUser(userData);
-    // ✅ v3: getUserHospitalInfo ถูก import แล้ว (ของเดิมใช้แต่ไม่ import → crash)
     getUserHospitalInfo(userData.id).then(setUserHospital).catch(() => {});
     loadPatient(patientId, userData);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -190,10 +188,10 @@ function PatientDetailContent() {
   const loadPatient = async (pid: string, userData: any) => {
     try {
       setLoading(true);
-      // ✅ v3: ไม่ select id_card จาก profiles (ไม่มีคอลัมน์) → ดึงจาก users แยก
+      // ✅ v4: ใช้ select('*') — ไม่ต้องเดาชื่อคอลัมน์ ไม่มีทาง fail เพราะคอลัมน์ไม่ตรง
       const { data: prof, error: e1 } = await supabase
         .from('profiles')
-        .select('id, first_name, last_name, hospital_number, phone, email, birth_date, age, gender, address, province, district, subdistrict, postal_code, pam_level, pam_score, zone, current_weight, height, bmi, waist_circumference, blood_sugar, hba1c_level, diabetes_type, program_start_date, hospital_id, coach_id, is_active, created_at, hospitals:hospital_id(id, name, type, parent_id)')
+        .select('*, hospitals:hospital_id(id, name, type, parent_id)')
         .eq('id', pid)
         .maybeSingle();
       if (e1) throw new Error('profiles: ' + e1.message);
@@ -212,7 +210,7 @@ function PatientDetailContent() {
         }
       }
 
-      // ✅ v3: ดึง id_card จากตาราง users + ชื่อโค้ช + สถิติ — ทั้งหมดแบบไม่ throw (ใช้ allSettled)
+      // ✅ v4: ดึง id_card จาก users + ชื่อโค้ช + สถิติ — ใช้ allSettled กันพังทั้งก้อน
       const results = await Promise.allSettled([
         supabase.from('users').select('id_card').eq('id', pid).maybeSingle(),
         prof.coach_id
@@ -230,10 +228,12 @@ function PatientDetailContent() {
         const r = results[i];
         return r.status === 'fulfilled' ? ((r.value as any)?.count || 0) : 0;
       };
+      const usersIdCard = results[0].status === 'fulfilled' ? (results[0].value as any)?.data?.id_card : null;
 
       const p: Patient = {
         ...prof,
-        id_card: results[0].status === 'fulfilled' ? (results[0].value as any)?.data?.id_card || undefined : undefined,
+        // ✅ v4: id_card — ใช้จาก profiles ก่อน (ถ้ามี) ไม่อย่างนั้นใช้จาก users
+        id_card: prof.id_card || usersIdCard || undefined,
         coach_name: results[1].status === 'fulfilled' ? ((results[1].value as any)?.data?.full_name_th || '-') : '-',
       };
       setPatient(p);
@@ -259,16 +259,28 @@ function PatientDetailContent() {
   const handleLogout = () => { logout(); router.push('/admin/login'); };
 
   const quickLinks = [
-    { icon: <Route className="w-5 h-5" />, label: 'Care Pathway', href: `/admin/patients/${patientId}/care-pathway`, color: 'from-indigo-500 to-purple-500', bg: 'bg-indigo-50', text: 'text-indigo-700' },
-    { icon: <ClipboardCheck className="w-5 h-5" />, label: 'แบบประเมิน', href: `/admin/screening?patient_id=${patientId}`, color: 'from-purple-500 to-pink-500', bg: 'bg-purple-50', text: 'text-purple-700' },
-    { icon: <Users className="w-5 h-5" />, label: 'รู้จักชีวิต', href: `/admin/patients/${patientId}/lifestyle?from=patient`, color: 'from-teal-500 to-emerald-500', bg: 'bg-teal-50', text: 'text-teal-700' },
-    { icon: <Target className="w-5 h-5" />, label: 'เป้าหมาย', href: `/admin/patients/${patientId}/goals`, color: 'from-green-500 to-emerald-500', bg: 'bg-green-50', text: 'text-green-700' },
-    { icon: <Sparkles className="w-5 h-5" />, label: 'ความฝัน', href: `/admin/patients/${patientId}/dream`, color: 'from-pink-500 to-rose-500', bg: 'bg-pink-50', text: 'text-pink-700' },
-    { icon: <Activity className="w-5 h-5" />, label: 'ชีวิต 1 วัน', href: `/admin/patients/${patientId}/oneday`, color: 'from-cyan-500 to-blue-500', bg: 'bg-cyan-50', text: 'text-cyan-700' },
-    { icon: <Clock className="w-5 h-5" />, label: 'นัดหมาย', href: `/admin/patients/${patientId}/appointments`, color: 'from-orange-500 to-red-500', bg: 'bg-orange-50', text: 'text-orange-700' },
-    { icon: <History className="w-5 h-5" />, label: 'ประวัติติดตาม', href: `/admin/patients/${patientId}/followup-history`, color: 'from-blue-500 to-indigo-500', bg: 'bg-blue-50', text: 'text-blue-700' },
-    { icon: <FileText className="w-5 h-5" />, label: 'ระเบียน PDF', href: `/admin/reports/patient-record/${patientId}`, color: 'from-red-500 to-pink-500', bg: 'bg-red-50', text: 'text-red-700' },
+    { icon: <Route className="w-5 h-5" />, label: 'Care Pathway', href: `/admin/patients/${patientId}/care-pathway`, bg: 'bg-indigo-50', text: 'text-indigo-700' },
+    { icon: <ClipboardCheck className="w-5 h-5" />, label: 'แบบประเมิน', href: `/admin/screening?patient_id=${patientId}`, bg: 'bg-purple-50', text: 'text-purple-700' },
+    { icon: <Users className="w-5 h-5" />, label: 'รู้จักชีวิต', href: `/admin/patients/${patientId}/lifestyle?from=patient`, bg: 'bg-teal-50', text: 'text-teal-700' },
+    { icon: <Target className="w-5 h-5" />, label: 'เป้าหมาย', href: `/admin/patients/${patientId}/goals`, bg: 'bg-green-50', text: 'text-green-700' },
+    { icon: <Sparkles className="w-5 h-5" />, label: 'ความฝัน', href: `/admin/patients/${patientId}/dream`, bg: 'bg-pink-50', text: 'text-pink-700' },
+    { icon: <Activity className="w-5 h-5" />, label: 'ชีวิต 1 วัน', href: `/admin/patients/${patientId}/oneday`, bg: 'bg-cyan-50', text: 'text-cyan-700' },
+    { icon: <Clock className="w-5 h-5" />, label: 'นัดหมาย', href: `/admin/patients/${patientId}/appointments`, bg: 'bg-orange-50', text: 'text-orange-700' },
+    { icon: <History className="w-5 h-5" />, label: 'ประวัติติดตาม', href: `/admin/patients/${patientId}/followup-history`, bg: 'bg-blue-50', text: 'text-blue-700' },
+    { icon: <FileText className="w-5 h-5" />, label: 'ระเบียน PDF', href: `/admin/reports/patient-record/${patientId}`, bg: 'bg-red-50', text: 'text-red-700' },
   ];
+
+  // ✅ v4: ประกอบที่อยู่จากฟิลด์ที่มีจริงเท่านั้น
+  const addressParts = [
+    patient?.address,
+    patient?.subdistrict,
+    patient?.district,
+    patient?.province,
+    patient?.postal_code,
+  ].filter(Boolean);
+  const fullAddress = addressParts.length > 0
+    ? `${patient?.address || ''}${patient?.subdistrict ? `, ${patient.subdistrict}` : ''}${patient?.district ? `, ${patient.district}` : ''}${patient?.province ? `, ${patient.province}` : ''}${patient?.postal_code ? ` ${patient.postal_code}` : ''}`
+    : null;
 
   if (loading) {
     return (
@@ -432,12 +444,12 @@ function PatientDetailContent() {
                   <p className="font-semibold text-gray-800">{patient.gender === 'female' ? 'หญิง' : patient.gender === 'male' ? 'ชาย' : patient.gender}</p>
                 </div>
               )}
-              {patient.address && (
+              {fullAddress && (
                 <div className="md:col-span-2">
                   <p className="text-xs text-gray-500">ที่อยู่</p>
                   <p className="font-semibold text-gray-800 flex items-start gap-1">
                     <MapPin className="w-4 h-4 mt-0.5 shrink-0" />
-                    {patient.address}{patient.subdistrict ? `, ${patient.subdistrict}` : ''}{patient.district ? `, ${patient.district}` : ''}{patient.province ? `, ${patient.province}` : ''}{patient.postal_code ? ` ${patient.postal_code}` : ''}
+                    {fullAddress}
                   </p>
                 </div>
               )}
@@ -524,7 +536,7 @@ function PatientDetailContent() {
           </div>
         </div>
 
-        {/* ข้อมูลโรงพยาบาลและโค้ช */}
+        {/* โรงพยาบาลและโค้ช */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="bg-white rounded-xl shadow-sm border p-6">
             <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
@@ -587,7 +599,7 @@ function PatientDetailContent() {
 }
 
 // ============================================================
-// 🎁 Default Export — Suspense + ErrorBoundary
+// 🎁 Default Export — ErrorBoundary + Suspense
 // ============================================================
 export default function PatientDetailPage() {
   return (
