@@ -1,15 +1,16 @@
 // app/admin/patients/[id]/weekly-summary/page.tsx
-// ✅ v4 — 25 ธ.ค. 2569: แสดงรายกิจกรรม + จำนวนครั้งที่ทำในสัปดาห์
-//    - เพิ่ม activityCounts: Record<string, number> นับจำนวนครั้งแต่ละกิจกรรม
-//    - แสดงตารางรายกิจกรรม: ชื่อ | จำนวนครั้ง | % ของวันที่บันทึก
-//    - เปลี่ยนจาก success rate 100% → แสดงความถี่จริง (เช่น "ควบคุมคาร์บ 6/7 วัน")
+// ✅ v5 — 25 ธ.ค. 2569: แยกแสดงรายกิจกรรมตามหมวดหมู่ (เหมือนตอนบันทึก)
+//    - 🍚 อาหาร / 🏃 ออกกำลังกาย / 📊 วัดและบันทึก / 🌙 พักผ่อน
+//    - ในแต่ละหมวดหมู่เรียงตามจำนวนครั้ง (มาก → น้อย)
+//    - แสดงเฉพาะหมวดหมู่ที่มีกิจกรรมในสัปดาห์นั้น
+//    - คงฟีเจอร์ v4: จำนวนครั้ง + % ของวันที่บันทึก
 'use client';
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { checkSession, isSuperAdmin, getAccessibleHospitalIds } from '@/lib/supabase/queries';
 import { supabase } from '@/lib/supabase/client';
 import {
-  ArrowLeft, Loader2, AlertCircle, Calendar, TrendingUp, CheckCircle2,
+  ArrowLeft, Loader2, AlertCircle, Calendar, TrendingUp,
   Utensils, Dumbbell, Activity, Moon
 } from 'lucide-react';
 
@@ -30,11 +31,25 @@ const addDays = (dateStr: string, n: number) => {
   return d.toISOString().split('T')[0];
 };
 
-// สัปดาห์เริ่ม "อาทิตย์" (getDay()=0) → คืนวันอาทิตย์ของสัปดาห์นั้น
 const getWeekStart = (dateStr: string) => {
   const d = new Date(dateStr);
   return addDays(dateStr, -d.getDay());
 };
+
+// ✅ v5: หมวดหมู่กิจกรรม (เหมือนตอนบันทึก)
+const CATEGORY_META: Record<string, { label: string; icon: any; color: string; bg: string }> = {
+  food:        { label: '🍚 อาหาร', icon: Utensils, color: 'text-orange-700', bg: 'bg-orange-50 border-orange-200' },
+  exercise:    { label: '🏃 ออกกำลังกาย', icon: Dumbbell, color: 'text-green-700', bg: 'bg-green-50 border-green-200' },
+  measurement: { label: '📊 วัดและบันทึก', icon: Activity, color: 'text-blue-700', bg: 'bg-blue-50 border-blue-200' },
+  rest:        { label: '🌙 พักผ่อน', icon: Moon, color: 'text-violet-700', bg: 'bg-violet-50 border-violet-200' },
+};
+
+interface ActivityEntry {
+  actId: string;
+  name: string;
+  count: number;
+  pct: number;
+}
 
 interface WeeklyStats {
   weekStart: string;
@@ -43,8 +58,8 @@ interface WeeklyStats {
   totalActivities: number;
   completedActivities: number;
   successRate: number;
-  doneActivityNames: string[];
-  activityCounts: Record<string, number>; // ✅ v4: จำนวนครั้งแต่ละกิจกรรม
+  // ✅ v5: แยกตามหมวดหมู่ (food/exercise/measurement/rest)
+  activityByCategory: Record<string, ActivityEntry[]>;
 }
 
 // ============================================================
@@ -78,7 +93,6 @@ function WeeklySummaryContent() {
     if (!user || !patientId) return;
     setLoading(true);
     try {
-      // 1. ผู้รับบริการ
       const { data: prof, error: e1 } = await supabase
         .from('profiles').select('*').eq('id', patientId).maybeSingle();
       if (e1) throw new Error('profiles: ' + e1.message);
@@ -97,7 +111,6 @@ function WeeklySummaryContent() {
       }
       setPatient(prof);
 
-      // 2. กิจกรรม (สำหรับ map id → ชื่อ)
       const pamLevel = prof.pam_level || 'L2';
       const { data: actsData } = await supabase
         .from('activities')
@@ -106,7 +119,6 @@ function WeeklySummaryContent() {
         .eq('is_active', true);
       setActivities(actsData || []);
 
-      // 3. โหลด records 365 วันผ่าน API route (ข้าม RLS)
       const startDate = addDays(new Date().toISOString().split('T')[0], -365);
       const res = await fetch(
         `/api/admin/oneday-records?patientId=${patientId}&startDate=${startDate}&userId=${user.id}`
@@ -133,13 +145,16 @@ function WeeklySummaryContent() {
   useEffect(() => { loadData(); }, [loadData]);
 
   // ============================================================
-  // 📊 จัดกลุ่มเป็นสัปดาห์ (อาทิตย์–เสาร์) + นับรายกิจกรรม
+  // 📊 ✅ v5: จัดกลุ่มเป็นสัปดาห์ + แยกตามหมวดหมู่
   // ============================================================
   const calculateWeekly = (recs: any[], acts: any[]): WeeklyStats[] => {
     if (recs.length === 0) return [];
 
-    const actNameMap: Record<string, string> = {};
-    acts.forEach(a => { actNameMap[a.id] = a.activity_name_th; });
+    // สร้าง map: activityId → { name, type }
+    const actMap: Record<string, { name: string; type: string }> = {};
+    acts.forEach(a => {
+      actMap[a.id] = { name: a.activity_name_th, type: a.activity_type || 'other' };
+    });
 
     const dates = recs.map(r => r.record_date).filter(Boolean);
     const oldest = dates.reduce((min, d) => (d < min ? d : min), dates[0]);
@@ -155,10 +170,29 @@ function WeeklySummaryContent() {
       const completed = weekRecords.filter(r => r.is_completed);
       const total = weekRecords.length;
 
-      // ✅ v4: นับจำนวนครั้งแต่ละกิจกรรมในสัปดาห์นี้
+      // ✅ v5: นับจำนวนครั้งแต่ละกิจกรรม + จัดกลุ่มตามหมวดหมู่
       const activityCounts: Record<string, number> = {};
       completed.forEach(r => {
         activityCounts[r.activity_id] = (activityCounts[r.activity_id] || 0) + 1;
+      });
+
+      // ✅ v5: แยกตามหมวดหมู่ (food/exercise/measurement/rest)
+      const activityByCategory: Record<string, ActivityEntry[]> = {};
+      Object.entries(activityCounts).forEach(([actId, count]) => {
+        const info = actMap[actId];
+        const type = info?.type || 'other';
+        if (!activityByCategory[type]) activityByCategory[type] = [];
+        activityByCategory[type].push({
+          actId,
+          name: info?.name || '-',
+          count,
+          pct: uniqueDays > 0 ? Math.round((count / uniqueDays) * 100) : 0,
+        });
+      });
+
+      // ✅ v5: ในแต่ละหมวดหมู่เรียงตามจำนวนครั้ง (มาก → น้อย)
+      Object.values(activityByCategory).forEach(list => {
+        list.sort((a, b) => b.count - a.count);
       });
 
       stats.push({
@@ -168,8 +202,7 @@ function WeeklySummaryContent() {
         totalActivities: total,
         completedActivities: completed.length,
         successRate: total > 0 ? Math.round((completed.length / total) * 100) : 0,
-        doneActivityNames: [...new Set(completed.map(r => actNameMap[r.activity_id] || '-'))],
-        activityCounts, // ✅ v4
+        activityByCategory,
       });
 
       weekStart = addDays(weekStart, 7);
@@ -211,6 +244,9 @@ function WeeklySummaryContent() {
   const totalDone = weeklyStats.reduce((s, w) => s + w.completedActivities, 0);
   const totalAll = weeklyStats.reduce((s, w) => s + w.totalActivities, 0);
   const avgRate = totalAll > 0 ? Math.round((totalDone / totalAll) * 100) : 0;
+
+  // ✅ v5: ลำดับหมวดหมู่ที่แสดง (เหมือนตอนบันทึก)
+  const CATEGORY_ORDER = ['food', 'exercise', 'measurement', 'rest'];
 
   return (
     <div className="min-h-screen bg-gray-50 pb-16">
@@ -262,27 +298,18 @@ function WeeklySummaryContent() {
           </div>
         </div>
 
-        {/* ✅ การ์ดรายสัปดาห์ + ตารางรายกิจกรรม */}
+        {/* ✅ v5: การ์ดรายสัปดาห์ + แยกตามหมวดหมู่ */}
         {weeklyStats.length > 0 ? (
           <div className="space-y-4">
             <h2 className="text-lg font-bold text-gray-800">พัฒนาการรายสัปดาห์ (สัปดาห์ = อา.–ส.)</h2>
             {weeklyStats.map((stat, i) => {
               const isCurrent = stat.weekEnd >= new Date().toISOString().split('T')[0];
-              // ✅ v4: ดึงรายกิจกรรม + จำนวนครั้ง
-              const activityEntries = Object.entries(stat.activityCounts)
-                .map(([actId, count]) => ({
-                  actId,
-                  name: activities.find(a => a.id === actId)?.activity_name_th || '-',
-                  count,
-                  pct: stat.daysRecorded > 0 ? Math.round((count / stat.daysRecorded) * 100) : 0,
-                }))
-                .sort((a, b) => b.count - a.count); // เรียงจากมาก → น้อย
-
               return (
                 <div key={stat.weekStart} className={`bg-white rounded-xl shadow-sm border-2 p-5 ${
                   stat.totalActivities > 0 ? 'border-purple-200' : 'border-gray-200 opacity-70'
                 }`}>
-                  <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+                  {/* Header สัปดาห์ */}
+                  <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
                     <div>
                       <h3 className="font-bold text-gray-800">
                         สัปดาห์ที่ {i + 1} {isCurrent && <span className="text-xs text-blue-600 font-normal">(สัปดาห์นี้)</span>}
@@ -305,31 +332,43 @@ function WeeklySummaryContent() {
                     </div>
                   </div>
 
-                  {/* ✅ v4: ตารางรายกิจกรรม */}
-                  {activityEntries.length > 0 && (
-                    <div className="mt-4">
-                      <h4 className="text-sm font-semibold text-gray-700 mb-2">📊 รายกิจกรรมที่ทำในสัปดาห์นี้</h4>
-                      <div className="space-y-1.5">
-                        {activityEntries.map(({ actId, name, count, pct }) => (
-                          <div key={actId} className="flex items-center gap-3 p-2 bg-gray-50 rounded-lg">
-                            <span className="text-sm font-medium text-gray-800 flex-1">{name}</span>
-                            <span className="text-xs font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full">
-                              {count} ครั้ง
-                            </span>
-                            <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                              pct >= 80 ? 'bg-green-100 text-green-700' :
-                              pct >= 50 ? 'bg-yellow-100 text-yellow-700' :
-                              pct > 0 ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-500'
-                            }`}>
-                              {pct}%
-                            </span>
-                          </div>
-                        ))}
+                  {/* ✅ v5: แสดงแยกตามหมวดหมู่ */}
+                  {CATEGORY_ORDER.map(catType => {
+                    const entries = stat.activityByCategory[catType] || [];
+                    if (entries.length === 0) return null; // ไม่แสดงหมวดว่าง
+                    const meta = CATEGORY_META[catType];
+                    const Icon = meta.icon;
+                    return (
+                      <div key={catType} className={`rounded-lg border-2 ${meta.bg} p-4 mb-3`}>
+                        <h4 className={`font-bold mb-2 flex items-center gap-2 ${meta.color}`}>
+                          <Icon className="w-4 h-4" />
+                          {meta.label}
+                          <span className="text-xs font-normal text-gray-500">
+                            ({entries.length} กิจกรรม)
+                          </span>
+                        </h4>
+                        <div className="space-y-1.5">
+                          {entries.map(({ actId, name, count, pct }) => (
+                            <div key={actId} className="flex items-center gap-3 p-2 bg-white/70 rounded-lg">
+                              <span className="text-sm font-medium text-gray-800 flex-1">{name}</span>
+                              <span className="text-xs font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full">
+                                {count} ครั้ง
+                              </span>
+                              <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                                pct >= 80 ? 'bg-green-100 text-green-700' :
+                                pct >= 50 ? 'bg-yellow-100 text-yellow-700' :
+                                pct > 0 ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-500'
+                              }`}>
+                                {pct}%
+                              </span>
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })}
 
-                  {activityEntries.length === 0 && (
+                  {Object.values(stat.activityByCategory).flat().length === 0 && (
                     <p className="text-sm text-gray-400 italic mt-4">— ไม่มีการบันทึกกิจกรรมในสัปดาห์นี้ —</p>
                   )}
                 </div>
