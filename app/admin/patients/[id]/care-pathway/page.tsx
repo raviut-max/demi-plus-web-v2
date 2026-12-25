@@ -1,9 +1,11 @@
 // app/admin/patients/[id]/care-pathway/page.tsx
-// ✅ v12 — 25 ธ.ค. 2569: Phase 1 Lifestyle — ข้อ 3 = "รู้จักชีวิตของผู้รับบริการ"
+// ✅ v12 — 25 ธ.ค. 2569: Lifestyle Phase 1 + ข้อ 5 นับเสร็จเสมอ
+//    - ข้อ 3 = "รู้จักชีวิตของผู้รับบริการ" → URL: /lifestyle
 //    - ดึง lifestyle_sessions → แสดงสถานะ (submitted/reviewed/agreed)
 //    - doneFlags[2] = lifestyleStatus === 'agreed' (เสร็จเมื่อมีข้อตกลงร่วมกัน)
-//    - URL ข้อ 3 → /admin/patients/[id]/lifestyle
-//    - คง v11: ข้อ 5 (ชีวิต 1 วัน) นับว่าทำแล้วเสมอ + ปุ่ม weekly-summary
+//    - ข้อ 5 = "ชีวิต 1 วันของฉัน" → doneFlags[4] = true (นับว่าทำแล้วเสมอ)
+//    - ปุ่มข้อ 3: "บันทึกชีวิตประจำวันของฉัน" + "ดูบันทึกตารางชีวิต" → /lifestyle-history
+//    - ปุ่มข้อ 5: "ดูสรุปชีวิตในสัปดาห์" → /weekly-summary + "ดูย้อนหลังรายวัน" → /oneday
 'use client';
 import { useEffect, useState, useCallback, Suspense } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -81,7 +83,7 @@ interface CareStage {
 }
 
 // ============================================================
-// 🗺️ STAGE_META — ✅ v12: ข้อ 3 = "รู้จักชีวิตของผู้รับบริการ"
+// 🗺️ STAGE_META — ✅ v12: ข้อ 3 = Lifestyle, ข้อ 5 = นับเสร็จเสมอ
 // ============================================================
 const STAGE_META = [
   {
@@ -107,10 +109,10 @@ const STAGE_META = [
     id: 'trial', no: 3, title: 'รู้จักชีวิตของผู้รับบริการ',
     description: 'อสม. บันทึกวิถีชีวิต + โอกาสปรับพฤติกรรม → จนท. ทบทวน → ยืนยันข้อตกลงร่วมกัน',
     icon: Users,
-    actionLabel: 'เปิดตารางชีวิตของฉัน',
+    actionLabel: 'บันทึกชีวิตประจำวันของฉัน',
     actionUrl: (p: string) => `/admin/patients/${p}/lifestyle?from=care-pathway`,
     historyLabel: 'ดูบันทึกตารางชีวิต',
-    historyUrl: (p: string) => `/admin/patients/${p}/lifestyle?from=care-pathway`,
+    historyUrl: (p: string) => `/admin/patients/${p}/lifestyle-history?from=care-pathway`,
   },
   {
     id: 'goals', no: 4, title: 'เป้าหมายและแผนสุขภาพ',
@@ -148,7 +150,7 @@ const STATUS_UI: Record<StageStatus, { label: string; badge: string; circle: str
 };
 
 // ============================================================
-// 🏗️ buildStages — ✅ v12: เพิ่ม lifestyleStatus + lifestyleDate
+// 🏗️ buildStages — ✅ v12: lifestyleStatus + lifestyleDate
 // ============================================================
 function buildStages(
   screenings: any[],
@@ -655,8 +657,10 @@ export default function CarePathwayPage() {
   return (
     <Suspense fallback={
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <Loader2 className="w-12 h-12 animate-spin text-blue-500 mx-auto mb-4" />
-        <p className="text-gray-600">กำลังโหลด...</p>
+        <div className="text-center">
+          <Loader2 className="w-12 h-12 animate-spin text-blue-500 mx-auto mb-4" />
+          <p className="text-gray-600">กำลังโหลด...</p>
+        </div>
       </div>
     }>
       <CarePathwayContent />
