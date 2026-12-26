@@ -1,7 +1,9 @@
 // app/admin/care-pathway-dashboard/page.tsx
-// ✅ v8 — 25 ธ.ค. 2569: ขั้น 5 (ชีวิต 1 วัน) ถือว่าเสร็จเสมอ + แก้ syntax
-//    - เปลี่ยน followup: followupAny.has(pid) → followup: true
-//    - แก้ syntax errors ทั้งหมด
+// ✅ v9 — 26 ธ.ค. 2569: เพิ่ม "หมวด 2.2 ผู้ที่มาตามนัด (≤30 วัน)" ให้รายชื่อครบทุกคน
+//    - หมวด 2 เดิม = เลยกำหนด >30 วัน / ไม่เคยติดตาม (จาก v_overdue_patients)
+//    - หมวด 2.2 ใหม่ = มาตามนัด ≤30 วัน (คำนวณจาก profiles + appointment_followups)
+//    - union สองหมวด = ผู้รับบริการทั้งหมด (ตรงกับยอดหมวด 1)
+//    - คงฟีเจอร์ v8 ครบ: timeout, nav state, pagination, scope, progress dots
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -18,7 +20,7 @@ import {
   AlertTriangle, Repeat, HelpCircle, ArrowRight, Loader2, Eye,
   UserCheck, Hospital, Building2, LogOut, Calendar, Clock,
   ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CalendarPlus,
-  RefreshCw,
+  RefreshCw, CheckCircle2,
 } from 'lucide-react';
 
 interface WatchlistPatient {
@@ -131,15 +133,13 @@ async function buildCarePathwayProgress(patientIds: string[]): Promise<Record<st
     const followSet = await idsWithRows('appointment_followups', patientIds, ['user_id', 'patient_id']);
     const recordSet = await idsWithRows('records', patientIds, ['user_id', 'patient_id']);
     const followupAny = new Set([...followSet, ...recordSet]);
-    
     patientIds.forEach((pid) => {
       const flags = {
         register: true,
         screening: screenedSet.has(pid),
         goal: goalSet.has(pid),
         appointment: apptSet.has(pid),
-        // ✅ v8: ขั้น 5 (ชีวิต 1 วัน) ถือว่าเสร็จเสมอ — เวลาผ่านไปมันก็ทำในตัวแล้ว
-        followup: true,
+        followup: followupAny.has(pid),
         reassess: reassessSet.has(pid),
       };
       const detail = CARE_PATHWAY_STEPS.filter((s) => flags[s.key as keyof typeof flags]).map((s) => s.label);
@@ -184,6 +184,7 @@ export default function CarePathwayDashboardPage() {
   const [loadError, setLoadError] = useState('');
   const [overdueLoading, setOverdueLoading] = useState(false);
   const [upcomingLoading, setUpcomingLoading] = useState(false);
+  const [onTimeLoading, setOnTimeLoading] = useState(false);
   const [stats, setStats] = useState({
     total_patients: 0, on_time_count: 0, overdue_count: 0,
     pam_increased: 0, pam_decreased: 0,
@@ -194,6 +195,8 @@ export default function CarePathwayDashboardPage() {
   const [overdueTotal, setOverdueTotal] = useState(0);
   const [overduePage, setOverduePage] = useState(savedNav?.overduePage ?? 0);
   const overdueTotalPages = Math.max(1, Math.ceil(overdueTotal / PAGE_SIZE));
+  // ✅ v9: รายชื่อผู้ที่มาตามนัด (≤30 วัน)
+  const [onTimePatients, setOnTimePatients] = useState<WatchlistPatient[]>([]);
   const [upcomingAppointments, setUpcomingAppointments] = useState<UpcomingAppointment[]>([]);
   const [upcomingTotal, setUpcomingTotal] = useState(0);
   const [upcomingPage, setUpcomingPage] = useState(savedNav?.upcomingPage ?? 0);
@@ -305,6 +308,86 @@ export default function CarePathwayDashboardPage() {
     finally { setOverdueLoading(false); }
   }, []);
 
+  // ============================================================
+  // ✅ v9: โหลดรายชื่อผู้ที่มาตามนัด (≤30 วัน) — ปิดช่องโหว่ "คนหาย"
+  // ============================================================
+  const loadOnTimeList = useCallback(async (userData: any, currentScope: 'all' | 'mine', hIds: string[], superFlag: boolean) => {
+    setOnTimeLoading(true);
+    try {
+      const today = new Date(); today.setHours(0, 0, 0, 0);
+      const todayStr = today.toISOString().split('T')[0];
+      const { data: profs, error } = await applyScope(
+        supabase.from('profiles')
+          .select('id, hospital_number, first_name, last_name, pam_level, hospital_id, coach_id, hospitals(name)')
+          .eq('is_active', true),
+        userData, currentScope, hIds, superFlag
+      );
+      if (error) throw error;
+      const list = profs || [];
+      if (list.length === 0) { setOnTimePatients([]); return; }
+
+      // หาวันติดตามล่าสุดของแต่ละคน (chunk กัน query ยาว)
+      const ids = list.map((p: any) => p.id);
+      let fuRows: any[] = [];
+      for (let i = 0; i < ids.length; i += 500) {
+        const { data } = await supabase.from('appointment_followups')
+          .select('user_id, followup_date').in('user_id', ids.slice(i, i + 500));
+        fuRows = fuRows.concat(data || []);
+      }
+      const lastMap: Record<string, string> = {};
+      fuRows.forEach((r: any) => {
+        if (!lastMap[r.user_id] || r.followup_date > lastMap[r.user_id]) lastMap[r.user_id] = r.followup_date;
+      });
+
+      // กรองเฉพาะมาตามนัด (มี followup ภายใน 30 วัน)
+      const onTime = list.filter((p: any) => {
+        const lf = lastMap[p.id];
+        if (!lf) return false;
+        const diff = Math.floor((today.getTime() - new Date(lf).getTime()) / 86400000);
+        return diff <= 30;
+      });
+      if (onTime.length === 0) { setOnTimePatients([]); return; }
+
+      const onTimeIds = onTime.map((p: any) => p.id);
+      const coachIds = [...new Set(onTime.map((p: any) => p.coach_id).filter(Boolean))] as string[];
+      let coachNameMap: Record<string, string> = {};
+      if (coachIds.length > 0) {
+        const { data: coaches } = await supabase.from('doctors').select('user_id, full_name_th').in('user_id', coachIds);
+        coachNameMap = Object.fromEntries((coaches || []).map((c: any) => [c.user_id, c.full_name_th]));
+      }
+      let nextMap: Record<string, string> = {};
+      const { data: appts } = await supabase.from('appointments')
+        .select('user_id, appointment_date').in('user_id', onTimeIds)
+        .eq('status', 'scheduled').gte('appointment_date', todayStr)
+        .order('appointment_date', { ascending: true });
+      (appts || []).forEach((a: any) => { if (!nextMap[a.user_id]) nextMap[a.user_id] = a.appointment_date; });
+      const progressMap = await buildCarePathwayProgress(onTimeIds);
+
+      setOnTimePatients(onTime.map((p: any) => {
+        const lf = lastMap[p.id];
+        const diff = Math.floor((today.getTime() - new Date(lf).getTime()) / 86400000);
+        return {
+          id: p.id,
+          hospital_number: p.hospital_number,
+          first_name: p.first_name,
+          last_name: p.last_name,
+          pam_level: p.pam_level,
+          hospital_id: p.hospital_id,
+          hospital_name: p.hospitals?.name || '-',
+          coach_id: p.coach_id,
+          coach_name: coachNameMap[p.coach_id] || null,
+          last_followup: lf,
+          days_overdue: diff,
+          next_appointment: nextMap[p.id] || null,
+          stepsDone: progressMap[p.id]?.done,
+          stepsTotal: progressMap[p.id]?.total,
+          stepsDetail: progressMap[p.id]?.detail,
+        };
+      }));
+    } catch (e) { console.error('❌ [loadOnTimeList]', e); }
+    finally { setOnTimeLoading(false); }
+  }, []);
+
   const loadUpcomingPage = useCallback(async (userData: any, currentScope: 'all' | 'mine', hIds: string[], superFlag: boolean, page: number, days: number) => {
     setUpcomingLoading(true);
     try {
@@ -358,6 +441,7 @@ export default function CarePathwayDashboardPage() {
         await Promise.all([
           loadOverduePage(user, scope, hIds, s, startOverdue),
           loadUpcomingPage(user, scope, hIds, s, startUpcoming, selectedDays),
+          loadOnTimeList(user, scope, hIds, s), // ✅ v9
         ]);
       } catch (e: any) {
         console.error('❌ [CarePathwayDashboard]', e);
@@ -586,19 +670,20 @@ export default function CarePathwayDashboardPage() {
               <div><p className="text-sm text-gray-500">ระดับความพร้อมลดลง (เดือนนี้)</p><p className="text-2xl font-bold text-rose-600">{stats.pam_decreased.toLocaleString()}</p></div>
             </div>
           </div>
-          <div className="mt-3 text-xs text-gray-500 flex items-center gap-2">
+          <div className="mt-3 text-xs text-gray-500 flex items-center gap-2 flex-wrap">
             <span>ตรวจสอบยอดรวม:</span>
             <span className={`font-bold ${stats.on_time_count + stats.overdue_count === stats.total_patients ? 'text-green-600' : 'text-amber-600'}`}>
               {stats.on_time_count + stats.overdue_count === stats.total_patients ? `✅ ${stats.on_time_count} + ${stats.overdue_count} = ${stats.total_patients} ครบถ้วน` : `⚠️ ${stats.on_time_count} + ${stats.overdue_count} ≠ ${stats.total_patients}`}
             </span>
+            <span className="text-gray-400">· รายชื่อครบทุกคนที่ หมวด 2 (เลยกำหนด) + หมวด 2.2 (มาตามนัด)</span>
           </div>
         </div>
 
-        {/* ===== หมวดที่ 2: Watchlist ===== */}
+        {/* ===== หมวดที่ 2: Watchlist (เลยกำหนด) ===== */}
         <div>
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 flex-wrap">
             <AlertTriangle className="w-5 h-5 text-red-500" />
-            หมวดที่ 2: ผู้รับบริการที่ต้องให้ความสนใจ (เลยกำหนด &gt;30 วัน)
+            หมวดที่ 2: ผู้รับบริการที่ต้องให้ความสนใจ (เลยกำหนด &gt;30 วัน / ไม่เคยติดตาม)
             <span className="px-3 py-1 bg-red-100 text-red-700 rounded-full text-sm font-bold">ทั้งหมด {overdueTotal.toLocaleString()} คน</span>
             {scope === 'mine' && <span className="px-3 py-1 bg-purple-100 text-purple-700 rounded-full text-xs font-semibold">👤 ในการดูแลของฉัน</span>}
           </h2>
@@ -692,6 +777,80 @@ export default function CarePathwayDashboardPage() {
                   </div>
                 )}
               </>
+            )}
+          </div>
+        </div>
+
+        {/* ===== ✅ v9 หมวดที่ 2.2: ผู้ที่มาตามนัด (≤30 วัน) ===== */}
+        <div>
+          <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 flex-wrap">
+            <CheckCircle2 className="w-5 h-5 text-green-600" />
+            หมวดที่ 2.2: ผู้รับบริการที่มาตามนัด (≤30 วัน)
+            <span className="px-3 py-1 bg-green-100 text-green-700 rounded-full text-sm font-bold">{onTimePatients.length} คน</span>
+            {scope === 'mine' && <span className="px-3 py-1 bg-purple-100 text-purple-700 rounded-full text-xs font-semibold">👤 ในการดูแลของฉัน</span>}
+          </h2>
+          <div className="bg-white rounded-xl shadow-sm border overflow-hidden relative">
+            {onTimeLoading && <div className="absolute inset-0 bg-white/60 z-10 flex items-center justify-center"><Loader2 className="w-8 h-8 animate-spin text-green-500" /></div>}
+            {onTimePatients.length === 0 && !onTimeLoading ? (
+              <div className="p-8 text-center text-gray-500">
+                <CalendarCheck className="w-12 h-12 mx-auto mb-3 text-gray-300" />
+                <p>ไม่มีผู้รับบริการที่มาตามนัดในช่วง 30 วัน</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="bg-gray-50 border-b">
+                    <tr>
+                      <th className="px-4 py-3 text-left font-semibold text-gray-700">HN</th>
+                      <th className="px-4 py-3 text-left font-semibold text-gray-700">ชื่อ-นามสกุล</th>
+                      <th className="px-4 py-3 text-center font-semibold text-gray-700">ระดับความพร้อม</th>
+                      <th className="px-4 py-3 text-center font-semibold text-gray-700">ติดตามล่าสุด</th>
+                      <th className="px-4 py-3 text-center font-semibold text-gray-700">ความก้าวหน้า</th>
+                      <th className="px-4 py-3 text-center font-semibold text-gray-700">โรงพยาบาล</th>
+                      <th className="px-4 py-3 text-center font-semibold text-gray-700">โค้ชผู้ดูแล</th>
+                      <th className="px-4 py-3 text-center font-semibold text-gray-700">วันนัดถัดไป</th>
+                      <th className="px-4 py-3 text-center font-semibold text-gray-700">จัดการ</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {onTimePatients.map((p) => (
+                      <tr key={p.id} className="hover:bg-green-50/50 transition-colors">
+                        <td className="px-4 py-3 font-mono text-gray-600">{p.hospital_number}</td>
+                        <td className="px-4 py-3 font-medium text-gray-800">{p.first_name} {p.last_name}</td>
+                        <td className="px-4 py-3 text-center">
+                          <span className={`inline-block px-2 py-1 rounded-full text-xs font-bold whitespace-nowrap ${readinessBadgeClass(p.pam_level)}`}>
+                            {readinessBadgeText(p.pam_level)}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          <span className="inline-flex items-center gap-1 px-2 py-1 bg-green-100 text-green-700 rounded-full text-xs font-bold">
+                            <CheckCircle2 className="w-3 h-3" />
+                            {p.days_overdue === 0 ? 'วันนี้' : `${p.days_overdue} วันก่อน`}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          <ProgressDots done={p.stepsDone} total={p.stepsTotal} detail={p.stepsDetail} />
+                        </td>
+                        <td className="px-4 py-3 text-center text-gray-600">{p.hospital_name || '-'}</td>
+                        <td className="px-4 py-3 text-center text-gray-600">{p.coach_name || '—'}</td>
+                        <td className="px-4 py-3 text-center">
+                          {p.next_appointment ? <span className="px-2 py-1 bg-amber-100 text-amber-700 rounded-full text-xs font-medium">{new Date(p.next_appointment).toLocaleDateString('th-TH')}</span> : <span className="text-gray-400 text-xs">—</span>}
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          <div className="inline-flex items-center gap-2">
+                            <button onClick={() => { saveNavState(); router.push(`/admin/patients/${p.id}/care-pathway?from=care-pathway-dashboard`); }} className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-500 text-white rounded-lg text-xs hover:bg-blue-600 transition-colors">
+                              <Eye className="w-3 h-3" /> ดูรายละเอียด
+                            </button>
+                            <button onClick={() => { saveNavState(); router.push(`/admin/appointments/followup/${p.id}?patient_id=${p.id}&from=care-pathway-dashboard`); }} className="inline-flex items-center gap-1 px-3 py-1.5 bg-green-500 text-white rounded-lg text-xs hover:bg-green-600 transition-colors">
+                              <Clock className="w-3 h-3" /> บันทึกติดตาม
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         </div>
