@@ -1,9 +1,7 @@
 // app/admin/care-pathway-dashboard/page.tsx
-// ✅ v10 — 26 ธ.ค. 2569: จัดหมายเลขหมวดใหม่
-//    - หมวด 2.2 (มาตามนัด ≤30 วัน) → "หมวดที่ 3"
-//    - หมวด 3 (สถิติการทำซ้ำและเหตุผล) → "หมวดที่ 4"
-//    - อัปเดตข้อความอ้างอิงในหมวด 1 ให้ตรงหมายเลขใหม่
-//    - คงฟีเจอร์ v9 ครบ: หมวด 2 (เลยกำหนด), on-time list, timeout, nav state, pagination
+// ✅ v11 — 26 ธ.ค. 2569: หมวด 3 ปุ่ม "บันทึกติดตาม" → "สร้างนัดหมายใหม่" (เหมือนหมวด 2)
+//    - ชี้ไป /admin/appointments/new?patient_id=...&coach_id=...&from=care-pathway-dashboard
+//    - คงฟีเจอร์ v10 ครบ: หมวด 1-4, on-time list, timeout, nav state, pagination, progress dots
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -672,7 +670,6 @@ export default function CarePathwayDashboardPage() {
             <span className={`font-bold ${stats.on_time_count + stats.overdue_count === stats.total_patients ? 'text-green-600' : 'text-amber-600'}`}>
               {stats.on_time_count + stats.overdue_count === stats.total_patients ? `✅ ${stats.on_time_count} + ${stats.overdue_count} = ${stats.total_patients} ครบถ้วน` : `⚠️ ${stats.on_time_count} + ${stats.overdue_count} ≠ ${stats.total_patients}`}
             </span>
-            {/* ✅ v10: อัปเดตหมายเลขหมวดที่อ้างอิง */}
             <span className="text-gray-400">· รายชื่อครบทุกคนที่ หมวด 2 (เลยกำหนด) + หมวด 3 (มาตามนัด)</span>
           </div>
         </div>
@@ -779,7 +776,7 @@ export default function CarePathwayDashboardPage() {
           </div>
         </div>
 
-        {/* ===== ✅ v10 หมวดที่ 3 (เดิม 2.2): ผู้ที่มาตามนัด (≤30 วัน) ===== */}
+        {/* ===== หมวดที่ 3: ผู้ที่มาตามนัด (≤30 วัน) ===== */}
         <div>
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 flex-wrap">
             <CheckCircle2 className="w-5 h-5 text-green-600" />
@@ -839,8 +836,9 @@ export default function CarePathwayDashboardPage() {
                             <button onClick={() => { saveNavState(); router.push(`/admin/patients/${p.id}/care-pathway?from=care-pathway-dashboard`); }} className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-500 text-white rounded-lg text-xs hover:bg-blue-600 transition-colors">
                               <Eye className="w-3 h-3" /> ดูรายละเอียด
                             </button>
-                            <button onClick={() => { saveNavState(); router.push(`/admin/appointments/followup/${p.id}?patient_id=${p.id}&from=care-pathway-dashboard`); }} className="inline-flex items-center gap-1 px-3 py-1.5 bg-green-500 text-white rounded-lg text-xs hover:bg-green-600 transition-colors">
-                              <Clock className="w-3 h-3" /> บันทึกติดตาม
+                            {/* ✅ v11: เปลี่ยนเป็น "สร้างนัดหมายใหม่" เหมือนหมวด 2 */}
+                            <button onClick={() => { saveNavState(); router.push(`/admin/appointments/new?patient_id=${p.id}&coach_id=${p.coach_id || ''}&from=care-pathway-dashboard`); }} className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-500 text-white rounded-lg text-xs hover:bg-emerald-600 transition-colors">
+                              <CalendarPlus className="w-3 h-3" /> สร้างนัดหมายใหม่
                             </button>
                           </div>
                         </td>
@@ -853,7 +851,7 @@ export default function CarePathwayDashboardPage() {
           </div>
         </div>
 
-        {/* ===== ✅ v10 หมวดที่ 4 (เดิม 3): สถิติการทำซ้ำและเหตุผล ===== */}
+        {/* ===== หมวดที่ 4 ===== */}
         <div>
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <Repeat className="w-5 h-5 text-purple-600" /> หมวดที่ 4: สถิติการทำซ้ำและเหตุผล (ย้อนหลัง 30 วัน)
