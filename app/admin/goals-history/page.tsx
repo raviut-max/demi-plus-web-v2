@@ -1,13 +1,8 @@
 // app/admin/goals-history/page.tsx
-// ✅ v4 — 15 ธ.ค. 2569: ฉบับเสร็จสมบูรณ์
-// ✅ การแก้ไข:
-//    1. เปลี่ยน "ผู้ป่วย" → "ผู้รับบริการ" ทั้งหน้า
-//    2. เปลี่ยน "PAM Level" → "ระดับความพร้อม"
-//    3. เปลี่ยน badge "PAM: L4" → "ระดับความพร้อม: ระดับ 4" (สีตามเอกสาร)
-//    4. Override ข้อความกิจกรรมตามเอกสาร (คาร์บ/โปรตีน/น้ำ/HIIT/นอน)
-//    5. ใช้ activity_code จริงจาก DB
-//    6. แก้ syntax errors ทั้งหมด
-//    7. เพิ่มปุ่ม "กลับ Care Pathway" ท้ายหน้า
+// ✅ v6 — 26 ธ.ค. 2569: แสดงเฉพาะเป้าหมายที่ยังใช้งาน (active) — ไม่แสดง archived/ที่ผ่านมาแล้ว
+//    - query: .eq('status', 'active') เท่านั้น
+//    - ตัด legend / ตาราง archived / ปุ่มเปิด-ปิดดูของเก่า ออกทั้งหมด
+//    - คงเดิม: ค้นหา, patient card, timeline รอบ, เป้าหมายหลัก 4 ประการ, ปุ่มกลับ
 'use client';
 import { useEffect, useState, Suspense, useCallback, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -16,11 +11,11 @@ import { supabase } from '@/lib/supabase/client';
 import {
   ArrowLeft, LogOut, Search, User, FileText, Calendar, History,
   CheckCircle, Target, Loader2, ChevronDown, ChevronUp,
-  Trophy, CheckCircle2, Circle, Expand, Minimize, Layers, Route
+  Trophy, CheckCircle2, Circle, Expand, Minimize, Layers, Route,
 } from 'lucide-react';
 
 // ============================================================
-// 🎨 Helpers — ระดับความพร้อม (ตามเอกสารข้อ 2)
+// 🎨 Helpers — ระดับความพร้อม
 // ============================================================
 const readinessBadgeClass = (level?: string | null) => {
   switch (level) {
@@ -134,7 +129,6 @@ function GoalsHistoryContent() {
   const searchParams = useSearchParams();
   const patientIdFromQuery = searchParams.get('patient_id');
   const fromParam = searchParams.get('from');
-
   const [user, setUser] = useState<any>(null);
   const [patients, setPatients] = useState<Patient[]>([]);
   const [loading, setLoading] = useState(true);
@@ -150,7 +144,6 @@ function GoalsHistoryContent() {
   const [primaryGoalRound, setPrimaryGoalRound] = useState<number | null>(null);
   const [primaryGoalDate, setPrimaryGoalDate] = useState<string | null>(null);
 
-  // ✅ คำนวณปุ่มกลับตาม from
   const backTarget = (() => {
     const pid = patientIdFromQuery || selectedPatient?.id;
     switch (fromParam) {
@@ -178,9 +171,6 @@ function GoalsHistoryContent() {
     router.push(backTarget);
   };
 
-  // ============================================================
-  // 📡 โหลดข้อมูล
-  // ============================================================
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const userData = checkSession();
@@ -190,6 +180,7 @@ function GoalsHistoryContent() {
     }
     setUser(userData);
     loadAccessibleHospitals(userData.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
 
   const loadAccessibleHospitals = async (userId: string) => {
@@ -236,17 +227,19 @@ function GoalsHistoryContent() {
         loadGoalHistory(patient.id);
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [patientIdFromQuery, patients]);
 
   const loadGoalHistory = useCallback(async (patientId: string) => {
     setHistoryLoading(true);
     try {
+      // ✅ v6: ดึงเฉพาะ active — ไม่เอา archived/ที่ผ่านมาแล้ว
       const { data: goalsData, error } = await supabase
         .from('goals')
         .select('*')
         .eq('user_id', patientId)
         .eq('goal_type', 'weekly_activity')
-        .in('status', ['active', 'archived'])
+        .eq('status', 'active')
         .order('round_number', { ascending: false })
         .order('created_at', { ascending: false });
       if (error) { console.error('Error loading goal history:', error); return; }
@@ -297,7 +290,6 @@ function GoalsHistoryContent() {
         setPrimaryGoalRound(null);
         setPrimaryGoalDate(null);
       }
-
       if (history.length > 0) {
         setExpandedRounds(new Set(history.map(r => r.round_number)));
       }
@@ -308,9 +300,6 @@ function GoalsHistoryContent() {
     }
   }, []);
 
-  // ============================================================
-  // 🔍 Search
-  // ============================================================
   const handleSearch = (value: string) => {
     setSearchTerm(value);
     if (value.trim() === '') {
@@ -325,14 +314,12 @@ function GoalsHistoryContent() {
     setFilteredPatients(filtered);
     setShowDropdown(true);
   };
-
   const handleSelectPatient = (patient: Patient) => {
     setSelectedPatient(patient);
     setSearchTerm('');
     setShowDropdown(false);
     loadGoalHistory(patient.id);
   };
-
   const toggleRound = (roundNumber: number) => {
     setExpandedRounds(prev => {
       const next = new Set(prev);
@@ -341,10 +328,8 @@ function GoalsHistoryContent() {
       return next;
     });
   };
-
   const expandAll = () => setExpandedRounds(new Set(goalHistory.map(r => r.round_number)));
   const collapseAll = () => setExpandedRounds(new Set());
-
   const scrollToRound = (roundNumber: number) => {
     const el = roundRefs.current.get(roundNumber);
     if (el) {
@@ -353,12 +338,8 @@ function GoalsHistoryContent() {
       setTimeout(() => el.classList.remove('ring-4', 'ring-blue-400', 'ring-opacity-50'), 1500);
     }
   };
-
   const handleLogout = () => { logout(); router.push('/admin/login'); };
 
-  // ============================================================
-  // 🖥️ Render
-  // ============================================================
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -383,7 +364,7 @@ function GoalsHistoryContent() {
                 {backLabel}
               </button>
               <h1 className="text-2xl font-bold text-gray-800">📋 ตรวจสอบประวัติเป้าหมาย</h1>
-              <p className="text-sm text-gray-600">ดูการบันทึกเป้าหมายและหมายเหตุทุกรอบของผู้รับบริการ</p>
+              <p className="text-sm text-gray-600">แสดงเฉพาะเป้าหมายที่ยังใช้งาน (active) ของผู้รับบริการ</p>
               {fromParam && <p className="text-xs text-gray-400 mt-1">🔗 มาจาก: {fromParam}</p>}
             </div>
             <button
@@ -397,7 +378,7 @@ function GoalsHistoryContent() {
       </div>
 
       <div className="max-w-7xl mx-auto px-4 py-8 space-y-6">
-        {/* ✅ Search (ซ่อนเมื่อมี patient_id จาก query) */}
+        {/* Search (ซ่อนเมื่อมี patient_id จาก query) */}
         {!patientIdFromQuery && (
           <div className="bg-white rounded-xl shadow-sm p-6 border">
             <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
@@ -448,7 +429,7 @@ function GoalsHistoryContent() {
           </div>
         )}
 
-        {/* ✅ Patient Info Card */}
+        {/* Patient Info Card */}
         {selectedPatient && (
           <div className="bg-blue-50 border border-blue-200 rounded-xl p-4">
             <div className="flex items-start gap-4">
@@ -473,7 +454,7 @@ function GoalsHistoryContent() {
                     <p className="text-sm font-semibold text-blue-900">{selectedPatient.hospitals?.name || '-'}</p>
                   </div>
                   <div>
-                    <p className="text-xs text-blue-600">จำนวนรอบ</p>
+                    <p className="text-xs text-blue-600">จำนวนรอบ (active)</p>
                     <p className="text-sm font-semibold text-blue-900">{goalHistory.length} รอบ</p>
                   </div>
                 </div>
@@ -482,12 +463,12 @@ function GoalsHistoryContent() {
           </div>
         )}
 
-        {/* ✅ Timeline Bar */}
+        {/* Timeline Bar */}
         {selectedPatient && goalHistory.length > 0 && (
           <div className="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-xl p-4 border border-blue-200">
             <div className="flex items-center gap-2 mb-3">
               <Layers className="w-4 h-4 text-blue-600" />
-              <p className="text-sm font-semibold text-blue-900">ทุกรอบ ({goalHistory.length} รอบ)</p>
+              <p className="text-sm font-semibold text-blue-900">รอบที่ยังใช้งาน ({goalHistory.length} รอบ)</p>
             </div>
             <div className="flex items-center gap-2 overflow-x-auto pb-2">
               {goalHistory.map((round, idx) => (
@@ -518,7 +499,7 @@ function GoalsHistoryContent() {
           </div>
         )}
 
-        {/* ✅ เป้าหมายหลัก 4 ประการ */}
+        {/* เป้าหมายหลัก 4 ประการ */}
         {selectedPatient && (
           <div className="bg-white rounded-xl shadow-sm border">
             <div className="p-6 border-b border-gray-200">
@@ -599,7 +580,7 @@ function GoalsHistoryContent() {
           </div>
         )}
 
-        {/* ✅ ประวัติการบันทึกเป้าหมายรายสัปดาห์ */}
+        {/* ✅ ประวัติเป้าหมาย (เฉพาะ active) */}
         {selectedPatient && (
           <div className="bg-white rounded-xl shadow-sm border">
             <div className="p-6 border-b border-gray-200">
@@ -607,26 +588,20 @@ function GoalsHistoryContent() {
                 <div>
                   <h2 className="text-lg font-bold text-gray-800 flex items-center gap-2">
                     <History className="w-5 h-5 text-blue-600" />
-                    ประวัติการบันทึกเป้าหมาย
+                    เป้าหมายที่ยังใช้งาน
                   </h2>
                   <p className="text-sm text-gray-500 mt-1">
                     {goalHistory.length > 0
                       ? `พบ ${goalHistory.length} รอบ · รอบปัจจุบัน: ${goalHistory.find(r => r.is_current)?.round_number || '-'}`
-                      : 'ยังไม่มีประวัติ'}
+                      : 'ไม่มีเป้าหมายที่ใช้งานอยู่'}
                   </p>
                 </div>
                 {goalHistory.length > 1 && (
                   <div className="flex gap-2">
-                    <button
-                      onClick={expandAll}
-                      className="flex items-center gap-1 px-3 py-1.5 bg-blue-50 text-blue-700 rounded-lg text-sm hover:bg-blue-100"
-                    >
+                    <button onClick={expandAll} className="flex items-center gap-1 px-3 py-1.5 bg-blue-50 text-blue-700 rounded-lg text-sm hover:bg-blue-100">
                       <Expand className="w-3.5 h-3.5" /> ขยายทั้งหมด
                     </button>
-                    <button
-                      onClick={collapseAll}
-                      className="flex items-center gap-1 px-3 py-1.5 bg-gray-50 text-gray-700 rounded-lg text-sm hover:bg-gray-100"
-                    >
+                    <button onClick={collapseAll} className="flex items-center gap-1 px-3 py-1.5 bg-gray-50 text-gray-700 rounded-lg text-sm hover:bg-gray-100">
                       <Minimize className="w-3.5 h-3.5" /> ยุบทั้งหมด
                     </button>
                   </div>
@@ -641,8 +616,8 @@ function GoalsHistoryContent() {
             ) : goalHistory.length === 0 ? (
               <div className="p-12 text-center text-gray-500">
                 <Target className="w-12 h-12 mx-auto mb-3 text-gray-300" />
-                <p className="font-medium">ยังไม่มีประวัติการบันทึกเป้าหมาย</p>
-                <p className="text-sm mt-1">ผู้รับบริการยังไม่ได้ตั้งเป้าหมายในรอบใดๆ</p>
+                <p className="font-medium">ไม่มีเป้าหมายที่ใช้งานอยู่</p>
+                <p className="text-sm mt-1">ผู้รับบริการยังไม่ได้ตั้งเป้าหมาย หรือเป้าหมายทั้งหมดถูกแทนที่แล้ว</p>
               </div>
             ) : (
               <div className="p-6 space-y-4">
@@ -685,11 +660,6 @@ function GoalsHistoryContent() {
                                     <CheckCircle className="w-3 h-3" /> ปัจจุบัน
                                   </span>
                                 )}
-                                {!round.is_current && (
-                                  <span className="px-2.5 py-0.5 bg-gray-300 text-gray-700 rounded-full text-xs font-semibold">
-                                    Archived
-                                  </span>
-                                )}
                               </div>
                               <div className="flex items-center gap-4 mt-1.5 text-sm text-gray-600 flex-wrap">
                                 <span className="flex items-center gap-1">
@@ -707,7 +677,7 @@ function GoalsHistoryContent() {
                             <span className={`text-xs px-2.5 py-1 rounded-full font-semibold ${
                               round.is_current ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-600'
                             }`}>
-                              {round.is_current ? 'Active' : 'Archived'}
+                              {round.is_current ? 'Active' : 'รอบก่อนหน้า'}
                             </span>
                             <div className={`w-8 h-8 rounded-full flex items-center justify-center ${
                               isExpanded ? 'bg-blue-100 text-blue-600' : 'bg-gray-100 text-gray-500'
@@ -739,7 +709,7 @@ function GoalsHistoryContent() {
                           <div className="overflow-x-auto">
                             <table className="w-full text-sm">
                               <thead>
-                                <tr className="bg-gray-100">
+                                <tr className="bg-green-50">
                                   <th className="px-3 py-2 text-left font-semibold text-gray-700">กิจกรรม</th>
                                   <th className="px-3 py-2 text-center font-semibold text-gray-700">วัน/สัปดาห์</th>
                                   <th className="px-3 py-2 text-center font-semibold text-gray-700">ค่าเป้าหมาย</th>
@@ -748,7 +718,7 @@ function GoalsHistoryContent() {
                               </thead>
                               <tbody className="divide-y divide-gray-200">
                                 {round.goals.map((goal) => (
-                                  <tr key={goal.id} className="hover:bg-gray-50">
+                                  <tr key={goal.id} className="hover:bg-green-50/40">
                                     <td className="px-3 py-2">
                                       <p className="font-medium text-gray-800">{displayName(goal)}</p>
                                       <p className="text-xs text-gray-500">{goal.goal_name}</p>
@@ -766,9 +736,7 @@ function GoalsHistoryContent() {
                                       )}
                                     </td>
                                     <td className="px-3 py-2 text-center">
-                                      <span className={`inline-block px-2 py-1 rounded-full text-xs font-semibold ${
-                                        goal.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-700'
-                                      }`}>
+                                      <span className="inline-block px-2 py-1 rounded-full text-xs font-semibold bg-green-100 text-green-700">
                                         {goal.status}
                                       </span>
                                     </td>
@@ -787,7 +755,7 @@ function GoalsHistoryContent() {
           </div>
         )}
 
-        {/* ✅ ปุ่มกลับ Care Pathway ท้ายหน้า */}
+        {/* ปุ่มกลับ Care Pathway ท้ายหน้า */}
         {selectedPatient && (
           <div className="bg-white rounded-xl shadow-sm p-6 border text-center">
             <button onClick={() => router.push(`/admin/patients/${selectedPatient.id}/care-pathway`)}
