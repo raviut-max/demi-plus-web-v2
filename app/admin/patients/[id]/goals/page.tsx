@@ -1,8 +1,8 @@
 // app/admin/patients/[id]/goals/page.tsx
-// ✅ v2.4 — 26 ธ.ค. 2569: สดใสขึ้นอีกขั้น (คงโครงสร้าง v2.3 ทุกบรรทัด)
-//    - พื้นหมวด -50 เต็ม + ขอบ -200 + หัวข้อ -700 + ช่องกรอกขอบ -300
-//    - แถวกิจกรรมพื้นขาวตัดพื้นสีหมวด + hover -100
-//    - คง logic v2.1 ครบ: 0 วัน (ยังจะไม่ทำ), ?? กันค่า 0, รอบ/ทับวันเดิม, ปุ่มกลับ/ประวัติ
+// ✅ v2.5 — 26 ธ.ค. 2569: แก้ข้อ 2 + 3 จากแผนปรับปรุง
+//    ข้อ 2: ไม่ใช้ .delete() อีก → archive แถวปัจจุบันแทน (ประวัติไม่หาย)
+//    ข้อ 3: เลขรอบ = max(round_number)+1 (ไม่ชนกัน) + สร้างครั้งแรกใส่ round/is_current
+//    คง v2.4 ครบ: สีพาสเทลสด, 0 วัน (ยังจะไม่ทำ), ?? กันค่า 0, ปุ่มกลับ/ประวัติ
 'use client';
 import { useEffect, useState, Suspense } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
@@ -322,13 +322,34 @@ function PatientGoalsContent() {
     }
   };
 
+  // ============================================================
+  // ✅ v2.5 (ข้อ 3): เลขรอบถัดไป = max(round_number) + 1 — ไม่ชนกันแน่นอน
+  // ============================================================
+  const getNextRoundNumber = async (): Promise<number> => {
+    const { data } = await supabase
+      .from('goals')
+      .select('round_number')
+      .eq('user_id', patientId)
+      .eq('goal_type', 'weekly_activity');
+    const maxRound = (data || []).reduce((m: number, g: any) => Math.max(m, g.round_number || 0), 0);
+    return maxRound + 1;
+  };
+
+  // ============================================================
+  // ✅ v2.5 (ข้อ 2): สร้างเป้าหมาย — ไม่ลบประวัติ, archive ของเดิมแทน
+  // ============================================================
   const handleCreateDefaultGoals = async () => {
     if (!patientData || !patientPamLevel) return;
-    if (!confirm(`ต้องการสร้างเป้าหมายเริ่มต้นสำหรับผู้รับบริการระดับ ${patientPamLevel} หรือไม่?`)) return;
+    if (!confirm(`ต้องการสร้างเป้าหมายเริ่มต้นสำหรับผู้รับบริการระดับ ${patientPamLevel} หรือไม่?\n\n(ประวัติเป้าหมายเดิมจะถูกเก็บไว้ ไม่ถูกลบ)`)) return;
     setSaving(true);
     try {
-      await supabase.from('goals').delete()
-        .eq('user_id', patientId).eq('goal_type', 'weekly_activity');
+      // ✅ v2.5: archive แถว current เดิม (ถ้ามี) — ไม่ใช้ .delete() อีก
+      await supabase.from('goals')
+        .update({ is_current: false, status: 'archived', updated_at: new Date().toISOString() })
+        .eq('user_id', patientId)
+        .eq('goal_type', 'weekly_activity')
+        .eq('is_current', true);
+
       const { data: activitiesData } = await supabase
         .from('activities')
         .select('*')
@@ -340,6 +361,7 @@ function PatientGoalsContent() {
       }
       const defaultDays = DEFAULT_DAYS_BY_LEVEL[patientPamLevel] || 5;
       const today = new Date().toISOString().split('T')[0];
+      const newRoundNumber = await getNextRoundNumber();
       const newGoals = activitiesData.map(activity => {
         const t = applyText(activity);
         return {
@@ -353,6 +375,8 @@ function PatientGoalsContent() {
           activity_id: activity.id,
           start_date: today,
           status: 'active',
+          is_current: true,
+          round_number: newRoundNumber,
           priority: 1,
           is_core_goal: true,
           created_by: user?.id,
@@ -360,7 +384,7 @@ function PatientGoalsContent() {
       });
       const { error } = await supabase.from('goals').insert(newGoals);
       if (error) { alert('เกิดข้อผิดพลาด: ' + error.message); return; }
-      alert(`✅ สร้างเป้าหมายสำเร็จ: ${newGoals.length} กิจกรรม`);
+      alert(`✅ สร้างเป้าหมายสำเร็จ: ${newGoals.length} กิจกรรม (รอบที่ ${newRoundNumber})`);
       loadData(patientId);
     } finally {
       setSaving(false);
@@ -374,6 +398,9 @@ function PatientGoalsContent() {
     }));
   };
 
+  // ============================================================
+  // ✅ v2.5: บันทึกรอบใหม่ — archive แทน delete ทั้ง 2 กรณี
+  // ============================================================
   const handleSaveNewRound = async () => {
     if (!patientPamLevel) { alert('กรุณาโหลดข้อมูลผู้รับบริการก่อน'); return; }
     const today = new Date().toISOString().split('T')[0];
@@ -387,31 +414,32 @@ function PatientGoalsContent() {
       .lte('created_at', today + 'T23:59:59');
     let msg = 'ต้องการบันทึกเป้าหมายรอบใหม่หรือไม่?\n\n';
     if (existingToday && existingToday.length > 0) {
-      msg += `⚠️ บันทึกไปแล้ววันนี้ (${existingToday.length} กิจกรรม) — ต้องการบันทึกทับหรือไม่?`;
+      msg += `⚠️ บันทึกไปแล้ววันนี้ (${existingToday.length} กิจกรรม) — ต้องการบันทึกทับหรือไม่?\n(ของเดิมจะถูกเก็บเป็นประวัติ ไม่ลบ)`;
     } else {
       msg += 'ระบบจะเก็บเป้าหมายเดิมเป็นประวัติ และสร้างเป้าหมายใหม่แทน';
     }
     if (!confirm(msg)) return;
     setSaving(true);
     try {
-      if (existingToday && existingToday.length > 0) {
-        await supabase.from('goals').delete()
-          .eq('user_id', patientId).eq('goal_type', 'weekly_activity')
-          .eq('is_current', true)
-          .gte('created_at', today + 'T00:00:00').lte('created_at', today + 'T23:59:59');
-      } else {
-        await supabase.from('goals')
-          .update({ is_current: false, status: 'archived', updated_at: new Date().toISOString() })
-          .eq('user_id', patientId).eq('goal_type', 'weekly_activity').eq('is_current', true);
-      }
       let newRoundNumber: number;
       if (existingToday && existingToday.length > 0) {
+        // ✅ v2.5: archive แถววันนี้แทน delete — ใช้รอบเดิม
+        await supabase.from('goals')
+          .update({ is_current: false, status: 'archived', updated_at: new Date().toISOString() })
+          .eq('user_id', patientId)
+          .eq('goal_type', 'weekly_activity')
+          .eq('is_current', true)
+          .gte('created_at', today + 'T00:00:00')
+          .lte('created_at', today + 'T23:59:59');
         newRoundNumber = existingToday[0].round_number || 1;
       } else {
-        const { data: allGoals } = await supabase
-          .from('goals').select('created_at')
-          .eq('user_id', patientId).eq('goal_type', 'weekly_activity');
-        newRoundNumber = new Set(allGoals?.map(g => g.created_at.split('T')[0]) || []).size;
+        // ✅ v2.5: archive แถว current ทั้งหมด แล้วคำนวณรอบใหม่แบบ max+1
+        await supabase.from('goals')
+          .update({ is_current: false, status: 'archived', updated_at: new Date().toISOString() })
+          .eq('user_id', patientId)
+          .eq('goal_type', 'weekly_activity')
+          .eq('is_current', true);
+        newRoundNumber = await getNextRoundNumber();
       }
       const defaultDays = DEFAULT_DAYS_BY_LEVEL[patientPamLevel] || 5;
       const newGoals = activities.map(activity => {
@@ -439,7 +467,7 @@ function PatientGoalsContent() {
       });
       const { error } = await supabase.from('goals').insert(newGoals);
       if (error) { alert('เกิดข้อผิดพลาด: ' + error.message); return; }
-      alert(`✅ บันทึกเป้าหมายรอบใหม่สำเร็จ: ${newGoals.length} กิจกรรม`);
+      alert(`✅ บันทึกเป้าหมายรอบใหม่สำเร็จ: ${newGoals.length} กิจกรรม (รอบที่ ${newRoundNumber})`);
       loadData(patientId);
     } finally {
       setSaving(false);
@@ -500,7 +528,7 @@ function PatientGoalsContent() {
                   <div>
                     <p className="font-semibold text-gray-800">{user?.full_name_th || 'ผู้ดูแลระบบ'}</p>
                     <p className="text-xs text-gray-600">
-                      {user?.role === 'admin' ? '👑 ผู้ดูแลระบบ' : user?.role === 'doctor' ? '👨‍️ แพทย์' : '👩‍💼 เจ้าหน้าที่'}
+                      {user?.role === 'admin' ? '👑 ผู้ดูแลระบบ' : user?.role === 'doctor' ? '👨‍⚕️ แพทย์' : '👩‍💼 เจ้าหน้าที่'}
                     </p>
                   </div>
                 </div>
@@ -565,7 +593,7 @@ function PatientGoalsContent() {
                 )}
               </div>
               <p className="text-xs text-blue-700 mt-1">
-                💡 ปรับเปลี่ยนจำนวนวัน/สัปดาห์ (เลือก 0 = ยังจะไม่ทำ) แล้วกด "บันทึกเป้าหมายรอบใหม่"
+                💡 ปรับเปลี่ยนจำนวนวัน/สัปดาห์ (เลือก 0 = ยังจะไม่ทำ) แล้วกด "บันทึกเป้าหมายรอบใหม่" · ประวัติรอบเก่าถูกเก็บอัตโนมัติ ไม่ลบ
               </p>
             </div>
             {goals.length === 0 && (
