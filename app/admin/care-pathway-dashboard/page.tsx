@@ -1,7 +1,10 @@
 // app/admin/care-pathway-dashboard/page.tsx
-// ✅ v11 — 26 ธ.ค. 2569: หมวด 3 ปุ่ม "บันทึกติดตาม" → "สร้างนัดหมายใหม่" (เหมือนหมวด 2)
-//    - ชี้ไป /admin/appointments/new?patient_id=...&coach_id=...&from=care-pathway-dashboard
-//    - คงฟีเจอร์ v10 ครบ: หมวด 1-4, on-time list, timeout, nav state, pagination, progress dots
+// ✅ v12 — 26 ธ.ค. 2569: ข้อ 5 — ล็อกความหมาย progress dots ให้ตรงกับ care-pathway
+//    - dot 5 "ติดตามผล" = มี appointment_followups เท่านั้น (ตัด records ออก) → ตรงกับ doneFlags[5] หน้า care-pathway
+//    - dot 3 "ตั้งเป้าหมาย" = นับเฉพาะ goal_type='weekly_activity'
+//    - เพิ่ม legend 6 ขั้นเหนือตารางหมวด 2 (อ่านได้ทันที ไม่ต้อง hover)
+//    - ล็อกนิยามแต่ละขั้นด้วย comment กันแก้กลับ
+//    - คงฟีเจอร์ v11 ครบ: หมวด 1-4, ปุ่มสร้างนัดหมายใหม่หมวด 3, timeout, nav state, pagination
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -86,7 +89,7 @@ const ProgressDots = ({ done, total, detail }: { done?: number; total?: number; 
   );
 };
 
-// ===== 6 ขั้นตอน care pathway =====
+// ===== 6 ขั้นตอน care pathway (นิยามของ dots — ห้ามเปลี่ยนความหมายโดยไม่อัปเดตทั้งสองหน้า) =====
 const CARE_PATHWAY_STEPS = [
   { key: 'register', label: 'ลงทะเบียน' },
   { key: 'screening', label: 'คัดกรอง/ประเมิน' },
@@ -112,6 +115,15 @@ async function idsWithRows(table: string, ids: string[], candidateCols: string[]
   return out;
 }
 
+// ============================================================
+// ✅ v12: นิยาม dots ล็อกชัด — ตรงกับหน้า care-pathway รายคน
+//   1 register    = อยู่ในระบบเสมอ (true)
+//   2 screening   = มี screenings ≥ 1           (ตรงกับ doneFlags[0])
+//   3 goal        = มี goals weekly_activity ≥ 1 (ตรงกับ doneFlags[3])
+//   4 appointment = มี appointments ไม่ cancelled (ขั้นของ dashboard)
+//   5 followup    = มี appointment_followups ≥ 1 (ตรงกับ doneFlags[5] — ไม่นับ records)
+//   6 reassess    = มี screenings ≥ 2
+// ============================================================
 async function buildCarePathwayProgress(patientIds: string[]): Promise<Record<string, { done: number; total: number; detail: string[] }>> {
   const result: Record<string, { done: number; total: number; detail: string[] }> = {};
   if (!patientIds.length) return result;
@@ -126,18 +138,18 @@ async function buildCarePathwayProgress(patientIds: string[]): Promise<Record<st
     }
     const screenedSet = new Set(Object.keys(scrCount));
     const reassessSet = new Set(Object.entries(scrCount).filter(([_, n]) => n >= 2).map(([id]) => id));
-    const goalSet = await idsWithRows('goals', patientIds, ['user_id', 'patient_id']);
+    // ✅ v12: นับเฉพาะเป้าหมายรายสัปดาห์
+    const goalSet = await idsWithRows('goals', patientIds, ['user_id', 'patient_id'], (q) => q.eq('goal_type', 'weekly_activity'));
     const apptSet = await idsWithRows('appointments', patientIds, ['user_id', 'patient_id'], (q) => q.neq('status', 'cancelled'));
+    // ✅ v12: ติดตามผล = appointment_followups เท่านั้น (ตัด records ออกให้ตรงกับ care-pathway)
     const followSet = await idsWithRows('appointment_followups', patientIds, ['user_id', 'patient_id']);
-    const recordSet = await idsWithRows('records', patientIds, ['user_id', 'patient_id']);
-    const followupAny = new Set([...followSet, ...recordSet]);
     patientIds.forEach((pid) => {
       const flags = {
         register: true,
         screening: screenedSet.has(pid),
         goal: goalSet.has(pid),
         appointment: apptSet.has(pid),
-        followup: followupAny.has(pid),
+        followup: followSet.has(pid),
         reassess: reassessSet.has(pid),
       };
       const detail = CARE_PATHWAY_STEPS.filter((s) => flags[s.key as keyof typeof flags]).map((s) => s.label);
@@ -305,9 +317,6 @@ export default function CarePathwayDashboardPage() {
     finally { setOverdueLoading(false); }
   }, []);
 
-  // ============================================================
-  // ✅ โหลดรายชื่อผู้ที่มาตามนัด (≤30 วัน) — ปิดช่องโหว่ "คนหาย"
-  // ============================================================
   const loadOnTimeList = useCallback(async (userData: any, currentScope: 'all' | 'mine', hIds: string[], superFlag: boolean) => {
     setOnTimeLoading(true);
     try {
@@ -674,6 +683,22 @@ export default function CarePathwayDashboardPage() {
           </div>
         </div>
 
+        {/* ===== ✅ v12: Legend ความก้าวหน้า 6 ขั้น ===== */}
+        <div className="bg-white rounded-xl shadow-sm border p-4">
+          <p className="text-xs font-semibold text-gray-600 mb-2">🟢 ความก้าวหน้า 6 ขั้น (จุดเขียว = ทำแล้ว · hover ที่จุดดูรายละเอียดได้):</p>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-600">
+            {CARE_PATHWAY_STEPS.map((s, i) => (
+              <span key={s.key} className="flex items-center gap-1.5">
+                <span className="w-4 h-4 rounded-full bg-green-100 border border-green-300 text-[9px] flex items-center justify-center font-bold text-green-700">{i + 1}</span>
+                {s.label}
+              </span>
+            ))}
+          </div>
+          <p className="text-[11px] text-gray-400 mt-2">
+            หมายเหตุ: "ติดตามผล" นับเฉพาะบันทึกการติดตามโดยเจ้าหน้าที่ (ไม่รวมการติ๊กกิจกรรมรายวัน) — ตรงกับขั้นที่ 6 ของหน้า Care Pathway รายคน
+          </p>
+        </div>
+
         {/* ===== หมวดที่ 2: Watchlist (เลยกำหนด) ===== */}
         <div>
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 flex-wrap">
@@ -836,7 +861,6 @@ export default function CarePathwayDashboardPage() {
                             <button onClick={() => { saveNavState(); router.push(`/admin/patients/${p.id}/care-pathway?from=care-pathway-dashboard`); }} className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-500 text-white rounded-lg text-xs hover:bg-blue-600 transition-colors">
                               <Eye className="w-3 h-3" /> ดูรายละเอียด
                             </button>
-                            {/* ✅ v11: เปลี่ยนเป็น "สร้างนัดหมายใหม่" เหมือนหมวด 2 */}
                             <button onClick={() => { saveNavState(); router.push(`/admin/appointments/new?patient_id=${p.id}&coach_id=${p.coach_id || ''}&from=care-pathway-dashboard`); }} className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-500 text-white rounded-lg text-xs hover:bg-emerald-600 transition-colors">
                               <CalendarPlus className="w-3 h-3" /> สร้างนัดหมายใหม่
                             </button>
