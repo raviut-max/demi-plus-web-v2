@@ -1,10 +1,9 @@
 // app/admin/patients/[id]/weekly-summary/page.tsx
-// ✅ v9 — 26 ธ.ค. 2569: แก้ข้อ 1 — ใช้คอลัมน์จริง target_days (แทน frequency_per_week ที่ไม่มีอยู่)
-//    - goalMap: activity_id → target_days ของรอบที่ครอบคลุมสัปดาห์นั้น
-//    - กิจกรรมที่ไม่อยู่ในรอบ / ตั้ง 0 วัน → ไม่นับเป็นเป้าหมาย (target = 0)
-//    - สัปดาห์ก่อนมีรอบเป้าหมาย → แสดง "ยังไม่มีเป้าหมายในช่วงนี้" แทน % มั่ว
-//    - ทำเกินเป้าแสดง % >100 ได้ (แถบความคืบหน้าเต็มที่ 100)
-//    - คง v8: แบ่งรอบตามช่วงเวลา + legend + แยกหมวดหมู่ + API route ข้าม RLS
+// ✅ v10 — 26 ธ.ค. 2569: สัปดาห์ที่ไม่มีเป้าหมาย → คิด % จาก "รอบสัปดาห์" (วันที่บันทึก ÷ 7)
+//    - แสดงป้ายเหลืองชัดๆ: "ยังไม่ได้กำหนดเป้าหมาย — คิดจากรอบสัปดาห์ X/7 วัน (Y%)"
+//    - แถบความคืบหน้าสีเหลืองเมื่อคิดแบบรอบสัปดาห์ (แยกจากแบบเทียบเป้า)
+//    - รายกิจกรรมกรณีไม่มีเป้า: chip แสดง "N/7 วัน" + % เทียบ 7 วัน
+//    - คง v9 ครบ: target_days จริง, แบ่งรอบตามช่วงเวลา, legend, แยกหมวดหมู่
 'use client';
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -47,14 +46,14 @@ interface ActivityEntry {
   actId: string;
   name: string;
   count: number;
-  target: number | null;  // ✅ v9: null = ไม่มีรอบเป้าหมายในช่วงนั้น, 0 = ตั้งไว้ "ยังจะไม่ทำ"
-  pct: number | null;     // ✅ v9: null = วัดไม่ได้ (ไม่มีเป้า)
+  target: number | null;  // null = ไม่มีรอบเป้าหมายในช่วงนั้น, 0 = ตั้งไว้ "ยังจะไม่ทำ"
+  pct: number | null;     // null = วัดเทียบเป้าไม่ได้
 }
 interface RoundInfo {
   roundNumber: number;
   startDate: string;
   endDate: string | null; // null = ยังไม่สิ้นสุด (รอบปัจจุบัน)
-  goalMap: Record<string, number>; // ✅ v9: activity_id → target_days
+  goalMap: Record<string, number>; // activity_id → target_days
   status: string;
 }
 interface WeeklyStats {
@@ -63,7 +62,8 @@ interface WeeklyStats {
   daysRecorded: number;
   targetActivities: number;
   recordedActivities: number;
-  completionRate: number | null; // ✅ v9: null = ไม่มีเป้าหมายในช่วงนี้
+  completionRate: number | null;
+  rateBasis: 'goal' | 'week'; // ✅ v10: 'goal' = เทียบเป้าหมายรอบ, 'week' = เทียบ 7 วัน (ไม่มีเป้า)
   activityByCategory: Record<string, ActivityEntry[]>;
   matchedRound: RoundInfo | null;
 }
@@ -128,7 +128,7 @@ function WeeklySummaryContent() {
         .eq('is_active', true);
       setActivities(actsData || []);
 
-      // ✅ v9: 3. ดึง goals ทุก round — ใช้คอลัมน์จริง target_days (ไม่ใช่ frequency_per_week)
+      // 3. ดึง goals ทุก round — ใช้คอลัมน์จริง target_days
       const { data: goalsData, error: eGoals } = await supabase
         .from('goals')
         .select('id, activity_id, target_days, round_number, status, created_at')
@@ -136,7 +136,6 @@ function WeeklySummaryContent() {
         .eq('goal_type', 'weekly_activity')
         .order('round_number', { ascending: true })
         .order('created_at', { ascending: true });
-
       if (eGoals) {
         console.warn('⚠️ [weekly] goals error:', eGoals.message);
         setRounds([]);
@@ -152,7 +151,6 @@ function WeeklySummaryContent() {
       );
       const data = await res.json();
       console.log('📥 [weekly] API records:', data.records?.length ?? 0, 'แถว');
-
       if (!res.ok || !data.success) {
         setErrorDetail('โหลดข้อมูลไม่สำเร็จ: ' + (data.error || ''));
         setRecords([]);
@@ -195,7 +193,6 @@ function WeeklySummaryContent() {
           endDate = addDays(nextStartDate, -1);
         }
       }
-      // ✅ v9: goalMap จาก target_days (คอลัมน์จริง)
       const goalMap: Record<string, number> = {};
       goals.forEach(g => {
         if (g.activity_id && g.target_days !== null && g.target_days !== undefined) {
@@ -215,7 +212,7 @@ function WeeklySummaryContent() {
   };
 
   // ============================================================
-  // 📊 ✅ v9: รายสัปดาห์ — วัดเทียบเป้าหมายจริงจาก target_days ของรอบ
+  // 📊 ✅ v10: รายสัปดาห์ — มีเป้าเทียบเป้า / ไม่มีเป้าเทียบ 7 วัน (ระบุชัด)
   // ============================================================
   const calculateWeekly = (recs: any[], acts: any[], roundsList: RoundInfo[]): WeeklyStats[] => {
     if (recs.length === 0 || acts.length === 0) return [];
@@ -234,25 +231,28 @@ function WeeklySummaryContent() {
       const weekRecords = recs.filter(r => r.record_date >= weekStart && r.record_date <= weekEnd);
       const uniqueDays = new Set(weekRecords.map(r => r.record_date)).size;
 
-      // ✅ v9: หา round ที่ครอบคลุมสัปดาห์นี้
+      // หา round ที่ครอบคลุมสัปดาห์นี้
       const matchedRound = roundsList.find(r => {
         if (r.endDate) return weekStart >= r.startDate && weekStart <= r.endDate;
         return weekStart >= r.startDate; // round สุดท้าย (ปัจจุบัน) เปิดจนถึงวันนี้
       }) || null;
 
       const goalMap = matchedRound?.goalMap || null;
-
-      // ✅ v9: เป้าหมายรวม = ผลรวม target_days ของกิจกรรมทั้งหมดในรอบ (0 = ไม่นับ)
+      // เป้าหมายรวม = ผลรวม target_days ของกิจกรรมทั้งหมดในรอบ (0 = ไม่นับ)
       const weeklyTarget = goalMap
         ? acts.reduce((s, a) => s + (goalMap[a.id] ?? 0), 0)
         : 0;
 
       const recorded = weekRecords.length;
-      const completionRate = goalMap
-        ? (weeklyTarget > 0 ? Math.round((recorded / weeklyTarget) * 100) : 0)
-        : null; // ไม่มีรอบเป้าหมายในช่วงนี้ → ไม่วัด
 
-      // ✅ v9: รายกิจกรรม — target/pct เป็น null ได้เมื่อไม่มีรอบเป้าหมาย
+      // ✅ v10: มีเป้าใช้ได้ → เทียบเป้า / ไม่มีเป้า (หรือเป้า 0 ทั้งหมด) → เทียบ 7 วัน
+      const hasGoalTarget = goalMap !== null && weeklyTarget > 0;
+      const completionRate = hasGoalTarget
+        ? Math.round((recorded / weeklyTarget) * 100)
+        : Math.round((uniqueDays / 7) * 100);
+      const rateBasis: 'goal' | 'week' = hasGoalTarget ? 'goal' : 'week';
+
+      // รายกิจกรรม + หมวดหมู่
       const activityCounts: Record<string, number> = {};
       weekRecords.forEach(r => {
         activityCounts[r.activity_id] = (activityCounts[r.activity_id] || 0) + 1;
@@ -263,7 +263,10 @@ function WeeklySummaryContent() {
         const type = info?.type || 'other';
         if (!activityByCategory[type]) activityByCategory[type] = [];
         const target = goalMap ? (goalMap[actId] ?? 0) : null;
-        const pct = target != null && target > 0 ? Math.round((count / target) * 100) : null;
+        // ✅ v10: ไม่มีเป้า → % เทียบ 7 วัน · มีเป้า → % เทียบ target (เป้า 0 = ไม่วัด)
+        const pct = hasGoalTarget
+          ? (target != null && target > 0 ? Math.round((count / target) * 100) : null)
+          : Math.round((count / 7) * 100);
         activityByCategory[type].push({ actId, name: info?.name || '-', count, target, pct });
       });
       Object.values(activityByCategory).forEach(list => list.sort((a, b) => b.count - a.count));
@@ -275,6 +278,7 @@ function WeeklySummaryContent() {
         targetActivities: weeklyTarget,
         recordedActivities: recorded,
         completionRate,
+        rateBasis,
         activityByCategory,
         matchedRound,
       });
@@ -379,7 +383,7 @@ function WeeklySummaryContent() {
               </p>
             </div>
             <div className="bg-orange-50 rounded-lg p-4 border border-orange-200">
-              <p className="text-xs text-orange-600 mb-1">อัตราสำเร็จจริง</p>
+              <p className="text-xs text-orange-600 mb-1">อัตราสำเร็จจริง (เทียบเป้า)</p>
               <p className={`text-2xl font-bold ${rateColor(overallRate)}`}>
                 {overallRate == null ? '—' : `${overallRate}%`}
               </p>
@@ -395,7 +399,8 @@ function WeeklySummaryContent() {
             </div>
           </div>
           <p className="text-[11px] text-gray-400 mt-2">
-            💡 เป้าหมาย = ผลรวม "วัน/สัปดาห์" ที่ตั้งไว้จริงในรอบที่ครอบคลุมสัปดาห์นั้น (0 วัน = ไม่นับเป็นเป้า) · {rounds.length} รอบ
+            💡 เป้าหมาย = ผลรวม "วัน/สัปดาห์" ที่ตั้งไว้จริงในรอบที่ครอบคลุม (0 วัน = ไม่นับ) ·
+            สัปดาห์ใด<strong className="text-amber-600">ยังไม่ได้กำหนดเป้าหมาย</strong> → ระบบคิด % จาก<strong className="text-amber-600">รอบสัปดาห์ (วันที่บันทึก ÷ 7)</strong>แทน พร้อมป้ายเตือนสีเหลือง
           </p>
         </div>
 
@@ -445,15 +450,23 @@ function WeeklySummaryContent() {
                       <p className="text-xs text-gray-500">
                         📅 {formatThaiDate(stat.weekStart)} — {formatThaiDate(stat.weekEnd)}
                       </p>
+                      {/* ✅ v10: ระบุแหล่งที่มาของ % ชัดเจน */}
                       {stat.matchedRound ? (
-                        <p className="text-xs text-purple-600 mt-1 flex items-center gap-1">
-                          <Flag className="w-3 h-3" />
-                          ใช้เป้าหมายของ <span className="font-bold">รอบ {stat.matchedRound.roundNumber}</span>
-                          ({formatThaiDate(stat.matchedRound.startDate)}{stat.matchedRound.endDate ? ` — ${formatThaiDate(stat.matchedRound.endDate)}` : ' — ปัจจุบัน'})
-                        </p>
+                        stat.rateBasis === 'week' ? (
+                          <p className="text-xs text-amber-600 mt-1 flex items-center gap-1 font-semibold">
+                            <Flag className="w-3 h-3" />
+                            รอบ {stat.matchedRound.roundNumber} ตั้งเป้า 0 วันทั้งหมด → % ด้านล่างคิดจากรอบสัปดาห์ ({stat.daysRecorded}/7 วัน)
+                          </p>
+                        ) : (
+                          <p className="text-xs text-purple-600 mt-1 flex items-center gap-1">
+                            <Flag className="w-3 h-3" />
+                            ใช้เป้าหมายของ <span className="font-bold">รอบ {stat.matchedRound.roundNumber}</span>
+                            ({formatThaiDate(stat.matchedRound.startDate)}{stat.matchedRound.endDate ? ` — ${formatThaiDate(stat.matchedRound.endDate)}` : ' — ปัจจุบัน'})
+                          </p>
+                        )
                       ) : (
-                        <p className="text-xs text-gray-400 mt-1 italic">
-                          ⚠️ ยังไม่มีรอบเป้าหมายในช่วงนี้ → ไม่วัดเปอร์เซ็นต์
+                        <p className="text-xs text-amber-600 mt-1 italic font-semibold">
+                          ⚠️ ยังไม่ได้กำหนดเป้าหมายในช่วงนี้ → % ด้านล่างคิดจากรอบสัปดาห์ (บันทึก {stat.daysRecorded}/7 วัน)
                         </p>
                       )}
                     </div>
@@ -461,9 +474,9 @@ function WeeklySummaryContent() {
                       <span className="px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-xs font-bold">
                         🗓 บันทึก {stat.daysRecorded}/7 วัน
                       </span>
-                      {stat.completionRate == null ? (
-                        <span className="px-3 py-1 rounded-full text-xs font-bold bg-gray-100 text-gray-500">
-                          ยังไม่มีเป้าหมายในช่วงนี้
+                      {stat.rateBasis === 'week' ? (
+                        <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                          ⚠️ ยังไม่ได้กำหนดเป้าหมาย — คิดจากรอบสัปดาห์ {stat.daysRecorded}/7 วัน ({stat.completionRate}%)
                         </span>
                       ) : (
                         <span className={`px-3 py-1 rounded-full text-xs font-bold ${rateBg(stat.completionRate)}`}>
@@ -473,10 +486,10 @@ function WeeklySummaryContent() {
                     </div>
                   </div>
 
-                  {/* แถบความคืบหน้า */}
+                  {/* แถบความคืบหน้า — สีเหลืองเมื่อคิดแบบรอบสัปดาห์ */}
                   <div className="w-full bg-gray-200 rounded-full h-2.5 mb-4">
                     <div
-                      className={`h-2.5 rounded-full transition-all ${barColor(stat.completionRate)}`}
+                      className={`h-2.5 rounded-full transition-all ${stat.rateBasis === 'week' ? 'bg-amber-400' : barColor(stat.completionRate)}`}
                       style={{ width: `${barWidth(stat.completionRate)}%` }}
                     ></div>
                   </div>
@@ -486,7 +499,7 @@ function WeeklySummaryContent() {
                     <div>
                       <h4 className="text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
                         <Target className="w-4 h-4 text-purple-600" />
-                        รายกิจกรรมที่ทำในสัปดาห์นี้ (เทียบกับเป้าหมายของรอบ)
+                        รายกิจกรรมที่ทำในสัปดาห์นี้ {stat.rateBasis === 'week' ? '(เทียบรอบสัปดาห์ 7 วัน)' : '(เทียบกับเป้าหมายของรอบ)'}
                       </h4>
                       {CATEGORY_ORDER.map(catType => {
                         const entries = stat.activityByCategory[catType] || [];
@@ -505,11 +518,15 @@ function WeeklySummaryContent() {
                                 <div key={actId} className="flex items-center gap-3 p-2 bg-white/70 rounded-lg">
                                   <span className="text-sm font-medium text-gray-800 flex-1">{name}</span>
                                   <span className="text-xs font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full">
-                                    {target == null ? `${count} ครั้ง` :
-                                     target === 0 ? `${count} ครั้ง (เป้า 0 วัน)` :
-                                     `${count}/${target} ครั้ง`}
+                                    {stat.rateBasis === 'week'
+                                      ? (target != null && target > 0 ? `${count}/${target} ครั้ง` : `${count}/7 วัน`)
+                                      : (target == null ? `${count} ครั้ง` :
+                                         target === 0 ? `${count} ครั้ง (เป้า 0 วัน)` :
+                                         `${count}/${target} ครั้ง`)}
                                   </span>
-                                  <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${rateBg(pct)}`}>
+                                  <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                                    stat.rateBasis === 'week' ? 'bg-amber-100 text-amber-800' : rateBg(pct)
+                                  }`}>
                                     {pct == null ? '—' : `${pct}%`}
                                   </span>
                                 </div>
