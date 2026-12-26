@@ -1,9 +1,9 @@
 // app/admin/patients/[id]/oneday/page.tsx
-// ✅ v13 — 24 ธ.ค. 2569: เลื่อนหน้าต่าง 7 วันย้อนหลังได้ (◀ ▶) ไม่เลยวันแรกที่มีบันทึก
-//    - โหลด records 90 วันครั้งเดียวผ่าน API route (service role ข้าม RLS)
-//    - ปุ่ม ◀ เลื่อนหน้าต่าง 7 วัน — disable เมื่อถึงขอบวันแรก (oldestDate)
-//    - ปุ่ม ▶ เลื่อนกลับ — disable เมื่อถึงวันนี้
-//    - Optimistic update หลังบันทึก (เร็ว)
+// ✅ v14 — 26 ธ.ค. 2569: โหลด records ย้อนได้ถึงวันแรกที่ลงทะเบียนในระบบ (created_at)
+//    - เปลี่ยนจาก -90 วัน → ใช้ profiles.created_at เป็นจุดเริ่มต้น
+//    - ปุ่ม ◀ ย้อนหลังจะเลื่อนได้จนถึง oldestDate จริง (ไม่เลยวันแรก)
+//    - fallback: ถ้าไม่มี created_at → ใช้ 365 วัน
+//    - คง v13 ครบ: เลื่อนหน้าต่าง 7 วัน, optimistic update, modal บันทึก
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -26,27 +26,23 @@ const formatThaiDate = (d: string | null | undefined) => {
   const days = ['อา.','จ.','อ.','พ.','พฤ.','ศ.','ส.'];
   return `${days[date.getDay()]} ${date.getDate()} ${m[date.getMonth()]} ${date.getFullYear() + 543}`;
 };
-
 const addDays = (dateStr: string, n: number) => {
   const d = new Date(dateStr);
   d.setDate(d.getDate() + n);
   return d.toISOString().split('T')[0];
 };
-
 const CATEGORY_META: Record<string, { label: string; icon: any; color: string; bg: string }> = {
   food:        { label: '🍚 อาหาร', icon: Utensils, color: 'text-orange-700', bg: 'bg-orange-50 border-orange-200' },
   exercise:    { label: '🏃 ออกกำลังกาย', icon: Dumbbell, color: 'text-green-700', bg: 'bg-green-50 border-green-200' },
   measurement: { label: '📊 วัดและบันทึก', icon: Activity, color: 'text-blue-700', bg: 'bg-blue-50 border-blue-200' },
   rest:        { label: '🌙 พักผ่อน', icon: Moon, color: 'text-violet-700', bg: 'bg-violet-50 border-violet-200' },
 };
-
 interface ActivityDef {
   id: string;
   activity_code: string;
   activity_name_th: string;
   activity_type: string;
 }
-
 interface RecordData {
   id: string;
   activity_id: string;
@@ -73,13 +69,12 @@ function OneDayContent() {
   const [errorDetail, setErrorDetail] = useState('');
 
   const todayStr = new Date().toISOString().split('T')[0];
-  const [windowEnd, setWindowEnd] = useState<string>(todayStr); // วันขวาสุดของแถบ 7 วัน
+  const [windowEnd, setWindowEnd] = useState<string>(todayStr);
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
-  const [oldestDate, setOldestDate] = useState<string | null>(null); // วันแรกที่มีบันทึก
-
+  const [oldestDate, setOldestDate] = useState<string | null>(null);
   const initialDateDoneRef = useRef(false);
 
-  // Modal บันทึก
+  // Modal
   const [showRecordModal, setShowRecordModal] = useState(false);
   const [recordDate, setRecordDate] = useState<string>('');
   const [checkedActivities, setCheckedActivities] = useState<Set<string>>(new Set());
@@ -95,7 +90,7 @@ function OneDayContent() {
   }, [router]);
 
   // ============================================================
-  // 📥 loadData — โหลด records 90 วันผ่าน API route (ข้าม RLS)
+  // 📥 loadData — ✅ v14: โหลดตั้งแต่ created_at (วันแรกลงทะเบียน)
   // ============================================================
   const loadData = useCallback(async () => {
     if (!user || !patientId) return;
@@ -134,32 +129,41 @@ function OneDayContent() {
       if (e2) console.warn('[OneDay] activities error:', e2.message);
       setActivities(actsData || []);
 
-      // 3. ✅ v13: โหลด records 90 วันผ่าน API (service role)
-      const startDate = addDays(todayStr, -90);
+      // ✅ v14: คำนวณ startDate จาก created_at ของ profile (วันแรกลงทะเบียน)
+      // ถ้าไม่มี created_at → fallback 365 วัน
+      let startDate: string;
+      if (prof.created_at) {
+        const regDate = prof.created_at.split('T')[0];
+        startDate = addDays(regDate, -1); // -1 วันเพื่อความครอบคลุม
+        console.log('📅 [loadData] ใช้ created_at เป็นขอบ:', regDate);
+      } else {
+        startDate = addDays(todayStr, -365);
+        console.log('📅 [loadData] ไม่มี created_at → fallback 365 วัน');
+      }
+
+      // 3. โหลด records ผ่าน API route (service role ข้าม RLS)
       const res = await fetch(
         `/api/admin/oneday-records?patientId=${patientId}&startDate=${startDate}&userId=${user.id}`
       );
       const data = await res.json();
-
       if (!res.ok || !data.success) {
         console.error('❌ [loadData] API error:', data.error);
         setRecords([]);
       } else {
-        console.log('📥 [loadData] ✅ ได้ records:', data.records?.length ?? 0, 'แถว (90 วัน)');
+        console.log('📥 [loadData] ✅ ได้ records:', data.records?.length ?? 0, 'แถว');
         setRecords(data.records || []);
-
-        // หาวันแรกที่มีบันทึก
+        // หาวันแรกที่มีบันทึก (จากข้อมูลจริง)
         if (data.records && data.records.length > 0) {
           const oldest = data.records.reduce(
             (min: string, r: RecordData) => (r.record_date < min ? r.record_date : min),
             data.records[0].record_date
           );
           setOldestDate(oldest);
-          console.log('📅 [loadData] oldestDate:', oldest);
+          console.log('📅 [loadData] oldestDate (วันแรกที่มีบันทึก):', oldest);
         }
       }
 
-      // ✅ ตั้ง selectedDate/windowEnd ครั้งเดียว (วันล่าสุดที่มีบันทึก หรือวันนี้)
+      // ตั้ง selectedDate/windowEnd ครั้งเดียว
       if (!initialDateDoneRef.current) {
         if (data.records && data.records.length > 0) {
           const latest = data.records.reduce(
@@ -171,7 +175,6 @@ function OneDayContent() {
         }
         initialDateDoneRef.current = true;
       }
-
       setErrorDetail('');
     } catch (e: any) {
       console.error('❌ [OneDay]', e);
@@ -186,10 +189,8 @@ function OneDayContent() {
   // ============================================================
   // 📊 คำนวณข้อมูล
   // ============================================================
-  // ✅ v13: แถบ 7 วันจาก windowEnd ย้อนหลัง (เลื่อนได้)
   const stripDays = Array.from({ length: 7 }, (_, i) => addDays(windowEnd, -(6 - i)));
-
-  // ขอบล่างของหน้าต่าง: เลื่อนย้อนได้จน oldestDate ปรากฏในแถบ (ไม่เลยวันแรก)
+  // ✅ v14: ขอบล่าง = oldestDate + 6 (เลื่อนย้อนได้จน oldestDate ปรากฏในแถบ)
   const minWindowEnd = oldestDate ? addDays(oldestDate, 6) : windowEnd;
   const canGoBack = windowEnd > minWindowEnd;
   const canGoForward = windowEnd < todayStr;
@@ -221,22 +222,17 @@ function OneDayContent() {
   })();
 
   const handleBack = () => {
-    if (fromParam === 'care-pathway') {
-      router.push(`/admin/patients/${patientId}/care-pathway`);
-    } else {
-      router.push(`/admin/patients/${patientId}`);
-    }
+    if (fromParam === 'care-pathway') router.push(`/admin/patients/${patientId}/care-pathway`);
+    else router.push(`/admin/patients/${patientId}`);
   };
 
-  // ✅ v13: เลื่อนหน้าต่าง
   const goBackWeek = () => {
     if (!canGoBack) return;
     const newEnd = addDays(windowEnd, -7);
     const clamped = newEnd < minWindowEnd ? minWindowEnd : newEnd;
     setWindowEnd(clamped);
-    setSelectedDate(clamped); // ยืนเลือกวันขวาสุดของหน้าต่างใหม่
+    setSelectedDate(clamped);
   };
-
   const goForwardWeek = () => {
     if (!canGoForward) return;
     const newEnd = addDays(windowEnd, 7);
@@ -263,9 +259,6 @@ function OneDayContent() {
     });
   };
 
-  // ============================================================
-  // ✅ v13: handleSaveRecord — API POST + Optimistic update
-  // ============================================================
   const handleSaveRecord = async () => {
     if (!recordDate) return;
     setSavingRecord(true);
@@ -282,10 +275,7 @@ function OneDayContent() {
       });
       const data = await res.json();
       console.log('📥 [saveRecord] response:', data);
-
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'บันทึกไม่สำเร็จ');
-      }
+      if (!res.ok || !data.success) throw new Error(data.error || 'บันทึกไม่สำเร็จ');
 
       // Optimistic update
       setRecords(prev => {
@@ -299,19 +289,15 @@ function OneDayContent() {
         }));
         return [...withoutDate, ...newRecords];
       });
-
       // อัปเดต oldestDate ถ้าบันทึกวันเก่ากว่าเดิม
       setOldestDate(prev => (!prev || recordDate < prev) ? recordDate : prev);
-
       setSelectedDate(recordDate);
-      // ถ้าวันที่บันทึกอยู่นอกหน้าต่าง → เลื่อนหน้าต่างให้ครอบคลุม
       if (recordDate < stripDays[0] || recordDate > windowEnd) {
         setWindowEnd(recordDate > todayStr ? todayStr : recordDate);
       }
       setShowRecordModal(false);
       setRecordDate('');
       setCheckedActivities(new Set());
-
       alert(`✅ บันทึกกิจกรรมวันที่ ${formatThaiDate(recordDate)} สำเร็จ!\n\nจำนวน: ${checkedActivities.size} รายการ`);
     } catch (e: any) {
       console.error('❌ [saveRecord]', e);
@@ -321,9 +307,6 @@ function OneDayContent() {
     }
   };
 
-  // ============================================================
-  // 🖥️ Render
-  // ============================================================
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -331,7 +314,6 @@ function OneDayContent() {
       </div>
     );
   }
-
   if (errorDetail || !patient) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -369,7 +351,7 @@ function OneDayContent() {
       </div>
 
       <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
-        {/* ===== แถบ 7 วัน + ปุ่มเลื่อนหน้าต่าง ===== */}
+        {/* แถบ 7 วัน + ปุ่มเลื่อน */}
         <div className="bg-white rounded-xl shadow-sm border p-4">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
@@ -379,7 +361,7 @@ function OneDayContent() {
             <p className="text-xs text-gray-500">กด ✏️ บันทึก เพื่อติ๊กกิจกรรมของวันนั้น</p>
           </div>
 
-          {/* ✅ v13: ปุ่มเลื่อนหน้าต่าง */}
+          {/* ✅ v14: ปุ่มเลื่อนหน้าต่าง */}
           <div className="flex items-center justify-between mb-3">
             <button
               onClick={goBackWeek}
@@ -390,7 +372,9 @@ function OneDayContent() {
               <ChevronLeft className="w-4 h-4" /> ย้อน 7 วัน
             </button>
             <div className="text-xs text-gray-500">
-              {oldestDate ? `มีบันทึกตั้งแต่ ${formatThaiDate(oldestDate)}` : 'ยังไม่มีบันทึก'}
+              {oldestDate
+                ? `มีบันทึกตั้งแต่ ${formatThaiDate(oldestDate)}`
+                : 'ยังไม่มีบันทึก'}
               {!canGoBack && oldestDate && ' · ถึงขอบวันแรกแล้ว'}
             </div>
             <button
@@ -454,7 +438,7 @@ function OneDayContent() {
           </div>
         </div>
 
-        {/* ===== รายละเอียดวันที่เลือก ===== */}
+        {/* รายละเอียดวันที่เลือก */}
         <div>
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-bold text-gray-800">
@@ -487,11 +471,9 @@ function OneDayContent() {
                       <div key={item.id} className="p-4 flex items-start gap-3">
                         <div className="shrink-0 mt-0.5">
                           {item.isRecorded ? (
-                            item.isCompleted ? (
-                              <CheckCircle2 className="w-6 h-6 text-green-500" />
-                            ) : (
-                              <XCircle className="w-6 h-6 text-red-400" />
-                            )
+                            item.isCompleted
+                              ? <CheckCircle2 className="w-6 h-6 text-green-500" />
+                              : <XCircle className="w-6 h-6 text-red-400" />
                           ) : (
                             <div className="w-6 h-6 rounded-full border-2 border-gray-300" />
                           )}
@@ -519,7 +501,7 @@ function OneDayContent() {
         </div>
       </div>
 
-      {/* ===== Modal บันทึกกิจกรรม ===== */}
+      {/* Modal บันทึกกิจกรรม */}
       {showRecordModal && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
@@ -538,7 +520,6 @@ function OneDayContent() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-
             <div className="p-4 space-y-4">
               {(['food', 'exercise', 'measurement', 'rest'] as const).map(type => {
                 const meta = CATEGORY_META[type];
@@ -579,7 +560,6 @@ function OneDayContent() {
                 );
               })}
             </div>
-
             <div className="sticky bottom-0 bg-white border-t border-gray-200 p-4 flex gap-3">
               <button
                 onClick={() => { setShowRecordModal(false); setRecordDate(''); }}
