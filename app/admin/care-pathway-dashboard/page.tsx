@@ -1,9 +1,9 @@
 // app/admin/care-pathway-dashboard/page.tsx
-// ✅ v9 — 26 ธ.ค. 2569: เพิ่ม "หมวด 2.2 ผู้ที่มาตามนัด (≤30 วัน)" ให้รายชื่อครบทุกคน
-//    - หมวด 2 เดิม = เลยกำหนด >30 วัน / ไม่เคยติดตาม (จาก v_overdue_patients)
-//    - หมวด 2.2 ใหม่ = มาตามนัด ≤30 วัน (คำนวณจาก profiles + appointment_followups)
-//    - union สองหมวด = ผู้รับบริการทั้งหมด (ตรงกับยอดหมวด 1)
-//    - คงฟีเจอร์ v8 ครบ: timeout, nav state, pagination, scope, progress dots
+// ✅ v10 — 26 ธ.ค. 2569: จัดหมายเลขหมวดใหม่
+//    - หมวด 2.2 (มาตามนัด ≤30 วัน) → "หมวดที่ 3"
+//    - หมวด 3 (สถิติการทำซ้ำและเหตุผล) → "หมวดที่ 4"
+//    - อัปเดตข้อความอ้างอิงในหมวด 1 ให้ตรงหมายเลขใหม่
+//    - คงฟีเจอร์ v9 ครบ: หมวด 2 (เลยกำหนด), on-time list, timeout, nav state, pagination
 'use client';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -195,7 +195,6 @@ export default function CarePathwayDashboardPage() {
   const [overdueTotal, setOverdueTotal] = useState(0);
   const [overduePage, setOverduePage] = useState(savedNav?.overduePage ?? 0);
   const overdueTotalPages = Math.max(1, Math.ceil(overdueTotal / PAGE_SIZE));
-  // ✅ v9: รายชื่อผู้ที่มาตามนัด (≤30 วัน)
   const [onTimePatients, setOnTimePatients] = useState<WatchlistPatient[]>([]);
   const [upcomingAppointments, setUpcomingAppointments] = useState<UpcomingAppointment[]>([]);
   const [upcomingTotal, setUpcomingTotal] = useState(0);
@@ -309,7 +308,7 @@ export default function CarePathwayDashboardPage() {
   }, []);
 
   // ============================================================
-  // ✅ v9: โหลดรายชื่อผู้ที่มาตามนัด (≤30 วัน) — ปิดช่องโหว่ "คนหาย"
+  // ✅ โหลดรายชื่อผู้ที่มาตามนัด (≤30 วัน) — ปิดช่องโหว่ "คนหาย"
   // ============================================================
   const loadOnTimeList = useCallback(async (userData: any, currentScope: 'all' | 'mine', hIds: string[], superFlag: boolean) => {
     setOnTimeLoading(true);
@@ -326,7 +325,6 @@ export default function CarePathwayDashboardPage() {
       const list = profs || [];
       if (list.length === 0) { setOnTimePatients([]); return; }
 
-      // หาวันติดตามล่าสุดของแต่ละคน (chunk กัน query ยาว)
       const ids = list.map((p: any) => p.id);
       let fuRows: any[] = [];
       for (let i = 0; i < ids.length; i += 500) {
@@ -339,7 +337,6 @@ export default function CarePathwayDashboardPage() {
         if (!lastMap[r.user_id] || r.followup_date > lastMap[r.user_id]) lastMap[r.user_id] = r.followup_date;
       });
 
-      // กรองเฉพาะมาตามนัด (มี followup ภายใน 30 วัน)
       const onTime = list.filter((p: any) => {
         const lf = lastMap[p.id];
         if (!lf) return false;
@@ -441,7 +438,7 @@ export default function CarePathwayDashboardPage() {
         await Promise.all([
           loadOverduePage(user, scope, hIds, s, startOverdue),
           loadUpcomingPage(user, scope, hIds, s, startUpcoming, selectedDays),
-          loadOnTimeList(user, scope, hIds, s), // ✅ v9
+          loadOnTimeList(user, scope, hIds, s),
         ]);
       } catch (e: any) {
         console.error('❌ [CarePathwayDashboard]', e);
@@ -675,7 +672,8 @@ export default function CarePathwayDashboardPage() {
             <span className={`font-bold ${stats.on_time_count + stats.overdue_count === stats.total_patients ? 'text-green-600' : 'text-amber-600'}`}>
               {stats.on_time_count + stats.overdue_count === stats.total_patients ? `✅ ${stats.on_time_count} + ${stats.overdue_count} = ${stats.total_patients} ครบถ้วน` : `⚠️ ${stats.on_time_count} + ${stats.overdue_count} ≠ ${stats.total_patients}`}
             </span>
-            <span className="text-gray-400">· รายชื่อครบทุกคนที่ หมวด 2 (เลยกำหนด) + หมวด 2.2 (มาตามนัด)</span>
+            {/* ✅ v10: อัปเดตหมายเลขหมวดที่อ้างอิง */}
+            <span className="text-gray-400">· รายชื่อครบทุกคนที่ หมวด 2 (เลยกำหนด) + หมวด 3 (มาตามนัด)</span>
           </div>
         </div>
 
@@ -781,11 +779,11 @@ export default function CarePathwayDashboardPage() {
           </div>
         </div>
 
-        {/* ===== ✅ v9 หมวดที่ 2.2: ผู้ที่มาตามนัด (≤30 วัน) ===== */}
+        {/* ===== ✅ v10 หมวดที่ 3 (เดิม 2.2): ผู้ที่มาตามนัด (≤30 วัน) ===== */}
         <div>
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 flex-wrap">
             <CheckCircle2 className="w-5 h-5 text-green-600" />
-            หมวดที่ 2.2: ผู้รับบริการที่มาตามนัด (≤30 วัน)
+            หมวดที่ 3: ผู้รับบริการที่มาตามนัด (≤30 วัน)
             <span className="px-3 py-1 bg-green-100 text-green-700 rounded-full text-sm font-bold">{onTimePatients.length} คน</span>
             {scope === 'mine' && <span className="px-3 py-1 bg-purple-100 text-purple-700 rounded-full text-xs font-semibold">👤 ในการดูแลของฉัน</span>}
           </h2>
@@ -855,10 +853,10 @@ export default function CarePathwayDashboardPage() {
           </div>
         </div>
 
-        {/* ===== หมวดที่ 3 ===== */}
+        {/* ===== ✅ v10 หมวดที่ 4 (เดิม 3): สถิติการทำซ้ำและเหตุผล ===== */}
         <div>
           <h2 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
-            <Repeat className="w-5 h-5 text-purple-600" /> หมวดที่ 3: สถิติการทำซ้ำและเหตุผล (ย้อนหลัง 30 วัน)
+            <Repeat className="w-5 h-5 text-purple-600" /> หมวดที่ 4: สถิติการทำซ้ำและเหตุผล (ย้อนหลัง 30 วัน)
           </h2>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="bg-white rounded-xl shadow-sm border p-6">
